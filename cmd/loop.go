@@ -142,6 +142,9 @@ var loopStatusCmd = &cobra.Command{
 		}
 
 		log.Printf("Cost: %s", formatCost(state.TotalCostUSD))
+		if len(state.Patches) > 0 {
+			log.Printf("Patches: %d (diffs from the tree at loop start; latest: %s)", len(state.Patches), state.Patches[len(state.Patches)-1])
+		}
 		if state.LastSessionID != "" {
 			log.Printf("Last session (step %s): claude --resume %s", state.LastSessionStep, state.LastSessionID)
 		}

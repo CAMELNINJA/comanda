@@ -165,6 +165,9 @@ func (p *Processor) processAgenticLoopWithFile(loopName string, config *AgenticL
 	}
 	defer p.pushLoopBudget(budgetName, config.Budget, loopCtx.TotalCostUSD)()
 
+	// Patch checkpoints are diffs from the tree as it was when the loop started
+	p.startPatchCheckpoints(loopCtx, budgetName)
+
 	// Create timeout context (0 = no timeout)
 	var ctx context.Context
 	var cancel context.CancelFunc
@@ -366,7 +369,7 @@ func (p *Processor) runPreStepQualityGates(loopCtx *LoopContext, config *Agentic
 	}
 
 	p.debugf("Running %d pre-step quality gates for iteration %d", len(config.QualityGates), loopCtx.Iteration)
-	gateResults, err := RunQualityGatesWithFixer(config.QualityGates, p.getEffectiveWorkDir(), p.gateFixer(config, 0))
+	gateResults, err := RunQualityGatesWithFixer(config.QualityGates, p.getEffectiveWorkDir(), p.gateFixer(loopCtx, config, 0))
 	if err == nil {
 		return nil
 	}
@@ -534,6 +537,9 @@ func (p *Processor) executeLoopSteps(loopCtx *LoopContext, loopConfig *AgenticLo
 		if err == nil {
 			err = guard.verify(stepKey)
 		}
+		if err == nil && !stepToExecute.Config.ReadOnly {
+			p.checkpointPatch(loopCtx, stepKey)
+		}
 
 		// Log step completion
 		if p.streamLog != nil {
@@ -590,7 +596,7 @@ func loopGatesAfterIndex(loopConfig *AgenticLoopConfig, steps []Step) int {
 func (p *Processor) runLoopGates(loopCtx *LoopContext, loopConfig *AgenticLoopConfig, steps []Step, gatesAfter int) error {
 	stepOutput := p.lastOutput
 	p.debugf("Running %d quality gates for iteration %d", len(loopConfig.QualityGates), loopCtx.Iteration)
-	results, err := RunQualityGatesWithFixer(loopConfig.QualityGates, p.getEffectiveWorkDir(), p.gateFixer(loopConfig, gatesAfter, steps...))
+	results, err := RunQualityGatesWithFixer(loopConfig.QualityGates, p.getEffectiveWorkDir(), p.gateFixer(loopCtx, loopConfig, gatesAfter, steps...))
 	p.lastOutput = stepOutput
 	loopCtx.GateResults = results
 	if err != nil {
@@ -602,7 +608,7 @@ func (p *Processor) runLoopGates(loopCtx *LoopContext, loopConfig *AgenticLoopCo
 
 // gateFixer returns the fixer for gates with on_fail: fix. The fix runs as an
 // agentic step whose model defaults to that of the step the gates follow.
-func (p *Processor) gateFixer(loopConfig *AgenticLoopConfig, gatesAfter int, steps ...Step) GateFixer {
+func (p *Processor) gateFixer(loopCtx *LoopContext, loopConfig *AgenticLoopConfig, gatesAfter int, steps ...Step) GateFixer {
 	if len(steps) == 0 {
 		steps = loopConfig.Steps
 	}
@@ -634,6 +640,9 @@ func (p *Processor) gateFixer(loopConfig *AgenticLoopConfig, gatesAfter int, ste
 		_, err := p.processStep(fixStep, false, "")
 		p.setCurrentLoopStep(nil)
 		p.lastOutput = saved
+		if err == nil && loopCtx != nil {
+			p.checkpointPatch(loopCtx, fixStep.Name)
+		}
 		return err
 	}
 }

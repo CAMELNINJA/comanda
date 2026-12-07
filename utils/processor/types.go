@@ -91,6 +91,13 @@ type LoopContext struct {
 
 	GateResults []QualityGateResult // Quality gate results of the current iteration
 
+	BaseTree string   // Work-tree snapshot when the loop first started
+	LastTree string   // Work-tree snapshot at the last patch checkpoint
+	Patches  []string // Patch checkpoint files written so far
+
+	patchRepo string // Git work tree checkpoints are taken in ("" = disabled)
+	patchDir  string // Directory patch files are written to
+
 	callMark      int              // Processor call-log position already collected into this context
 	resume        *LoopResumePoint // Where to continue the next iteration (from saved state)
 	interruptedAt *LoopResumePoint // Where the current iteration stopped
