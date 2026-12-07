@@ -543,13 +543,13 @@ func validateAgenticLoopConfig(stepName string, loopMap map[string]interface{}) 
 			errors = append(errors, ValidationError{
 				Field:   stepName,
 				Message: "agentic_loop.exit_condition must be a string",
-				Fix:     "Use 'exit_condition: llm_decides' or 'exit_condition: pattern_match'.",
+				Fix:     "Use 'exit_condition: llm_decides', 'pattern_match' or 'gaps'.",
 			})
-		} else if condStr != "llm_decides" && condStr != "pattern_match" {
+		} else if condStr != "llm_decides" && condStr != "pattern_match" && condStr != ExitConditionGaps {
 			errors = append(errors, ValidationError{
 				Field:   stepName,
 				Message: fmt.Sprintf("Invalid exit_condition '%s'", condStr),
-				Fix:     "Use 'exit_condition: llm_decides' or 'exit_condition: pattern_match'.",
+				Fix:     "Use 'exit_condition: llm_decides', 'pattern_match' or 'gaps'.",
 			})
 		}
 

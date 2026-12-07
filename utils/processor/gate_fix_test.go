@@ -85,11 +85,20 @@ func gateLoop(name, dir string, maxFix int) *AgenticLoopConfig {
 	}
 }
 
+// callStep classifies a fake agent call by its action: the whole prompt for
+// input NA, else the text after "Task: " (file/STDIN input) or "Action: ".
 func callStep(prompt string) string {
+	action := prompt
+	for _, marker := range []string{"\n\nTask: ", "\n\nAction: "} {
+		if i := strings.LastIndex(prompt, marker); i >= 0 {
+			action = prompt[i+len(marker):]
+			break
+		}
+	}
 	switch {
-	case strings.Contains(prompt, "Make the gate pass."):
+	case strings.HasPrefix(action, "Make the gate pass."):
 		return "fix"
-	case strings.Contains(prompt, "review"):
+	case strings.HasPrefix(action, "review"):
 		return "review"
 	default:
 		return "implement"

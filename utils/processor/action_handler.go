@@ -393,6 +393,9 @@ func (p *Processor) agenticOptions(loop *AgenticLoopConfig, step *StepConfig) mo
 	if step != nil && step.ClaudeTimeoutSeconds > 0 {
 		timeoutSeconds = step.ClaudeTimeoutSeconds
 	}
+	if step != nil {
+		opts.JSONSchema = step.jsonSchema
+	}
 	if timeoutSeconds > 0 {
 		opts.Timeout = time.Duration(timeoutSeconds) * time.Second
 	}
