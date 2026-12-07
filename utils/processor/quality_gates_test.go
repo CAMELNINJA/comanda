@@ -6,12 +6,28 @@ import (
 	"testing"
 )
 
-func TestRunQualityGates_RetryFailureIsReturnedForVisibility(t *testing.T) {
+func TestRunQualityGates_RetryExhaustedAbortsByDefault(t *testing.T) {
 	results, err := RunQualityGates([]QualityGateConfig{{
 		Name:    "always-fails",
 		Command: "exit 1",
 		OnFail:  "retry",
 		Retry:   &RetryConfig{MaxAttempts: 2},
+	}}, t.TempDir())
+	if err == nil {
+		t.Fatal("RunQualityGates() error = nil, want stop after exhausted retries")
+	}
+	if len(results) != 1 || results[0].Passed || results[0].Attempts != 2 {
+		t.Fatalf("unexpected retry result: %#v", results)
+	}
+}
+
+func TestRunQualityGates_RetryExhaustedContinueIsReturnedForVisibility(t *testing.T) {
+	results, err := RunQualityGates([]QualityGateConfig{{
+		Name:        "always-fails",
+		Command:     "exit 1",
+		OnFail:      "retry",
+		OnExhausted: GateOnExhaustedContinue,
+		Retry:       &RetryConfig{MaxAttempts: 2},
 	}}, t.TempDir())
 	if err != nil {
 		t.Fatalf("RunQualityGates() error = %v", err)

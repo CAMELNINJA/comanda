@@ -56,6 +56,7 @@ type AgenticLoopConfig struct {
 	CheckpointInterval      int                 `yaml:"checkpoint_interval,omitempty"`        // Save state every N iterations (default: 5)
 	QualityGates            []QualityGateConfig `yaml:"quality_gates,omitempty"`              // Quality gates to run after each iteration
 	QualityGatesBeforeSteps bool                `yaml:"quality_gates_before_steps,omitempty"` // Run gates before loop steps instead
+	QualityGatesAfter       string              `yaml:"quality_gates_after,omitempty"`        // Run gates right after this step (default: after the last step)
 
 	// Multi-loop orchestration
 	DependsOn   []string `yaml:"depends_on,omitempty"`   // Wait for these loops to complete
@@ -88,7 +89,19 @@ type LoopContext struct {
 	LastSessionID   string        // Most recent provider session
 	LastSessionStep string        // Step that produced LastSessionID
 
-	callMark int // Processor call-log position already collected into this context
+	GateResults []QualityGateResult // Quality gate results of the current iteration
+
+	callMark      int              // Processor call-log position already collected into this context
+	resume        *LoopResumePoint // Where to continue the next iteration (from saved state)
+	interruptedAt *LoopResumePoint // Where the current iteration stopped
+}
+
+// LoopResumePoint marks where an interrupted iteration continues.
+type LoopResumePoint struct {
+	Iteration int    `json:"iteration"`           // Iteration to continue
+	NextStep  int    `json:"next_step"`           // Index of the first step to run
+	Input     string `json:"input"`               // Input for that step (previous step's output)
+	RunGates  bool   `json:"run_gates,omitempty"` // Re-run the quality gates first
 }
 
 // LoopIteration represents a single iteration's state
@@ -343,14 +356,32 @@ type AdapterOverride struct {
 
 // QualityGateConfig represents the configuration for a quality gate
 type QualityGateConfig struct {
-	Name          string       `yaml:"name"`                     // Gate name
-	Command       string       `yaml:"command,omitempty"`        // Shell command to execute
-	Type          string       `yaml:"type,omitempty"`           // Built-in type: syntax, security, test
-	OnFail        string       `yaml:"on_fail"`                  // Action on failure: retry, skip, abort, repair
-	RepairCommand string       `yaml:"repair_command,omitempty"` // Command to run once before verifying a failed repair gate
-	Timeout       int          `yaml:"timeout,omitempty"`        // Timeout in seconds
-	Retry         *RetryConfig `yaml:"retry,omitempty"`          // Retry configuration
+	Name          string         `yaml:"name"`                     // Gate name
+	Command       string         `yaml:"command,omitempty"`        // Shell command to execute
+	Type          string         `yaml:"type,omitempty"`           // Built-in type: syntax, security, test
+	OnFail        string         `yaml:"on_fail"`                  // Action on failure: retry, skip, abort, repair, fix
+	RepairCommand string         `yaml:"repair_command,omitempty"` // Command to run once before verifying a failed repair gate
+	Fix           *GateFixConfig `yaml:"fix,omitempty"`            // Agent step that fixes what the gate reported (on_fail: fix)
+	OnExhausted   string         `yaml:"on_exhausted,omitempty"`   // After retry/fix attempts run out: abort (default) or continue
+	Timeout       int            `yaml:"timeout,omitempty"`        // Timeout in seconds
+	Retry         *RetryConfig   `yaml:"retry,omitempty"`          // Retry configuration
 }
+
+// GateFixConfig describes the agent step run when a gate with on_fail: fix
+// fails. The gate's output is appended to the prompt; the gate runs again
+// after each attempt.
+type GateFixConfig struct {
+	Prompt      string `yaml:"prompt"`                 // What the fixing agent should do
+	Model       string `yaml:"model,omitempty"`        // Defaults to the model of the step the gates follow
+	MaxAttempts int    `yaml:"max_attempts,omitempty"` // Fix-then-recheck rounds (default 2)
+}
+
+// Gate failure policies and their defaults.
+const (
+	GateOnExhaustedAbort    = "abort"
+	GateOnExhaustedContinue = "continue"
+	DefaultGateFixAttempts  = 2
+)
 
 // RetryConfig configures retry behavior for quality gates
 type RetryConfig struct {

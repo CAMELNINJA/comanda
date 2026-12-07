@@ -33,6 +33,8 @@ type LoopState struct {
 	LastSessionID   string        `json:"last_session_id,omitempty"`   // Most recent provider session (claude --resume <id>)
 	LastSessionStep string        `json:"last_session_step,omitempty"` // Step that produced LastSessionID
 	LastCalls       []AgenticCall `json:"last_calls,omitempty"`        // Calls of the latest iteration, including a failed one
+
+	Resume *LoopResumePoint `json:"resume,omitempty"` // Where an interrupted iteration continues
 }
 
 // LoopStateManager handles persistence of loop states
@@ -279,6 +281,7 @@ func stateToLoopContext(state *LoopState) *LoopContext {
 		TotalCostUSD:    state.TotalCostUSD,
 		LastSessionID:   state.LastSessionID,
 		LastSessionStep: state.LastSessionStep,
+		resume:          state.Resume,
 	}
 }
 

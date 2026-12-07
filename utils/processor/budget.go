@@ -11,9 +11,6 @@ import (
 // keep their state so they can be resumed with a higher limit.
 var ErrBudgetExhausted = errors.New("budget exhausted")
 
-// LoopStatusBudgetExhausted is the loop state status after ErrBudgetExhausted.
-const LoopStatusBudgetExhausted = "budget_exhausted"
-
 // budgetScope is one active spending limit. Spend is the cost already
 // counted before the scope started (e.g. earlier runs of a resumed loop) plus
 // every agentic call recorded since callMark.

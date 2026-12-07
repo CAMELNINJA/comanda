@@ -565,6 +565,8 @@ func validateAgenticLoopConfig(stepName string, loopMap map[string]interface{}) 
 		}
 	}
 
+	errors = append(errors, validateQualityGates(stepName, loopMap)...)
+
 	if budget, ok := loopMap["budget"]; ok {
 		errors = append(errors, validateBudget(stepName+".budget", budget)...)
 	}
@@ -1128,4 +1130,80 @@ func validateBudget(field string, value interface{}) []ValidationError {
 		}}
 	}
 	return nil
+}
+
+var validGateOnFail = map[string]bool{"": true, "abort": true, "skip": true, "retry": true, "repair": true, "fix": true}
+
+// validateQualityGates checks the gate policies of a loop and that
+// quality_gates_after names one of its steps.
+func validateQualityGates(loopName string, loopMap map[string]interface{}) []ValidationError {
+	var errors []ValidationError
+
+	if after, ok := loopMap["quality_gates_after"].(string); ok && after != "" {
+		found := false
+		forEachLoopStep(loopMap["steps"], func(stepName string, _ map[string]interface{}) {
+			found = found || stepName == after
+		})
+		// Inline agentic_loop blocks without steps run the parent step only.
+		if _, hasSteps := loopMap["steps"]; hasSteps && !found {
+			errors = append(errors, ValidationError{
+				Field:   loopName,
+				Message: fmt.Sprintf("quality_gates_after names unknown step '%s'", after),
+				Fix:     "Use the name of one of this loop's steps.",
+			})
+		}
+	}
+
+	gates, _ := loopMap["quality_gates"].([]interface{})
+	for i, gateValue := range gates {
+		gate, ok := gateValue.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		field := fmt.Sprintf("%s.quality_gates[%d]", loopName, i)
+		if name, _ := gate["name"].(string); name != "" {
+			field = fmt.Sprintf("%s.quality_gates.%s", loopName, name)
+		}
+		onFail, _ := gate["on_fail"].(string)
+		if !validGateOnFail[onFail] {
+			errors = append(errors, ValidationError{
+				Field:   field,
+				Message: fmt.Sprintf("Invalid on_fail '%s'", onFail),
+				Fix:     "Use one of: abort, skip, retry, repair, fix.",
+			})
+		}
+		if onFail == "repair" {
+			if command, _ := gate["repair_command"].(string); strings.TrimSpace(command) == "" {
+				errors = append(errors, ValidationError{
+					Field:   field,
+					Message: "on_fail: repair requires repair_command",
+					Fix:     "Add 'repair_command:' with a command that repairs what the gate checks.",
+				})
+			}
+		}
+		if onFail == "fix" {
+			fix, _ := gate["fix"].(map[string]interface{})
+			if prompt, _ := fix["prompt"].(string); strings.TrimSpace(prompt) == "" {
+				errors = append(errors, ValidationError{
+					Field:   field,
+					Message: "on_fail: fix requires a fix block with a prompt",
+					Fix:     "Add 'fix: {prompt: \"Fix what the check reported. Change nothing else.\", max_attempts: 2}'.",
+				})
+			}
+		} else if _, hasFix := gate["fix"]; hasFix {
+			errors = append(errors, ValidationError{
+				Field:   field,
+				Message: "fix block is only used with on_fail: fix",
+				Fix:     "Set 'on_fail: fix' or remove the fix block.",
+			})
+		}
+		if onExhausted, ok := gate["on_exhausted"]; ok && onExhausted != GateOnExhaustedAbort && onExhausted != GateOnExhaustedContinue {
+			errors = append(errors, ValidationError{
+				Field:   field,
+				Message: fmt.Sprintf("Invalid on_exhausted '%v'", onExhausted),
+				Fix:     "Use 'abort' (default: stop the loop) or 'continue'.",
+			})
+		}
+	}
+	return errors
 }
