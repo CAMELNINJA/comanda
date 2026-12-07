@@ -94,6 +94,11 @@ Input can be provided via:
 				continue
 			}
 
+			if err := checkWorkflowKeys(file, yamlFile); err != nil {
+				failures = append(failures, err)
+				continue
+			}
+
 			// Unmarshal YAML into the DSLConfig struct, which will use the custom unmarshaler
 			var dslConfig processor.DSLConfig
 			err = yaml.Unmarshal(yamlFile, &dslConfig)
@@ -437,6 +442,10 @@ func runWorkflowWithStreamLog(workflowFile, streamLogPath string, disableSpinner
 		return err
 	}
 
+	if err := checkWorkflowKeys(workflowFile, yamlFile); err != nil {
+		return err
+	}
+
 	// Unmarshal YAML
 	var dslConfig processor.DSLConfig
 	if err := yaml.Unmarshal(yamlFile, &dslConfig); err != nil {
@@ -624,4 +633,16 @@ func extractModelFromWorkflow(workflowFile string) string {
 	}
 
 	return ""
+}
+
+// checkWorkflowKeys rejects a workflow with unknown keys before it runs.
+// yaml.Unmarshal drops such keys silently, so a misspelled setting would
+// otherwise just not apply.
+func checkWorkflowKeys(file string, content []byte) error {
+	keyErrors := processor.ValidateWorkflowKeys(string(content))
+	if len(keyErrors) == 0 {
+		return nil
+	}
+	result := processor.ValidationResult{Valid: false, Errors: keyErrors}
+	return fmt.Errorf("workflow %s has unknown keys:\n%s", file, result.ErrorSummary())
 }
