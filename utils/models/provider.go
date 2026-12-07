@@ -75,6 +75,19 @@ type AgenticProvider interface {
 	SendPromptAgentic(modelName string, prompt string, allowedPaths []string, tools []string, workDir string) (string, error)
 }
 
+// AgenticOptions holds optional per-call settings for agentic providers.
+// The zero value means "provider defaults".
+type AgenticOptions struct {
+	// Timeout bounds a single provider invocation. Zero uses the provider default.
+	Timeout time.Duration
+}
+
+// AgenticOptionsProvider is an optional AgenticProvider capability for
+// providers that accept per-call options.
+type AgenticOptionsProvider interface {
+	SendPromptAgenticWithOptions(modelName string, prompt string, allowedPaths []string, tools []string, workDir string, opts AgenticOptions) (string, error)
+}
+
 // DebugFileSetter is an optional AgenticProvider capability for providers that
 // can stream debug output to a file (watched by the processor's DebugWatcher).
 type DebugFileSetter interface {

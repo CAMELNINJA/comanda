@@ -462,7 +462,10 @@ func (p *Processor) executeLoopSteps(loopCtx *LoopContext, loopConfig *AgenticLo
 		}
 
 		stepStart := time.Now()
+		stepConfig := stepToExecute.Config
+		p.setCurrentLoopStep(&stepConfig)
 		result, err := p.processStep(stepToExecute, false, "")
+		p.setCurrentLoopStep(nil)
 
 		// Log step completion
 		if p.streamLog != nil {

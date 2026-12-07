@@ -57,6 +57,7 @@ type Processor struct {
 	externalMemory       string             // External memory context (e.g., from OpenAI messages)
 	mu                   sync.Mutex         // Mutex for thread-safe debug logging
 	currentAgenticConfig *AgenticLoopConfig // Current agentic loop config (set during agentic loop execution)
+	currentLoopStep      *StepConfig        // Step currently executing inside an agentic loop (nil outside loops)
 	streamLog            *StreamLogger      // Stream logger for real-time monitoring of long operations
 	streamLogPath        string             // Path to stream log file (for passing to sub-processes)
 	worktreeHandler      *WorktreeHandler   // Handler for Git worktrees (parallel Claude Code execution)
@@ -129,6 +130,20 @@ func (p *Processor) setAgenticConfig(config *AgenticLoopConfig) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.currentAgenticConfig = config
+}
+
+// setCurrentLoopStep records the loop step being executed (thread-safe)
+func (p *Processor) setCurrentLoopStep(step *StepConfig) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.currentLoopStep = step
+}
+
+// getCurrentLoopStep returns the loop step being executed, or nil (thread-safe)
+func (p *Processor) getCurrentLoopStep() *StepConfig {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.currentLoopStep
 }
 
 // getAgenticConfig returns the current agentic config (thread-safe)
