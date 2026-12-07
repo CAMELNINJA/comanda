@@ -48,6 +48,7 @@ type AgenticLoopConfig struct {
 	AllowedPaths         []string                 `yaml:"allowed_paths,omitempty"`      // Directories for agentic tool access
 	Tools                []string                 `yaml:"tools,omitempty"`              // Optional tool whitelist (Read, Write, Edit, Bash, etc.)
 	PromptImprovement    *PromptImprovementConfig `yaml:"prompt_improvement,omitempty"` // Optional prompt refinement between iterations
+	Budget               *BudgetConfig            `yaml:"budget,omitempty"`             // Spending cap for this loop, across resumes
 
 	// State persistence & quality gates
 	Name                    string              `yaml:"name,omitempty"`                       // Loop name (required for stateful loops)
@@ -60,6 +61,11 @@ type AgenticLoopConfig struct {
 	DependsOn   []string `yaml:"depends_on,omitempty"`   // Wait for these loops to complete
 	InputState  string   `yaml:"input_state,omitempty"`  // Variable to read from dependent loop
 	OutputState string   `yaml:"output_state,omitempty"` // Variable to export for dependent loops
+}
+
+// BudgetConfig caps what agentic calls may spend.
+type BudgetConfig struct {
+	MaxUSD float64 `yaml:"max_usd"` // Maximum spend in US dollars
 }
 
 // PromptImprovementConfig controls automatic prompt refinement between iterations.
@@ -241,6 +247,9 @@ type DSLConfig struct {
 
 	// Worktree support for parallel Claude Code execution
 	Worktrees *WorktreeConfig `yaml:"worktrees,omitempty"` // Git worktree configuration
+
+	// Budget caps the spend of all agentic calls in one run of the workflow
+	Budget *BudgetConfig `yaml:"budget,omitempty"`
 }
 
 // StepDependency represents a dependency between steps

@@ -401,6 +401,7 @@ agentic-loop:
     claude_timeout_seconds: 1800 # Per-Claude-Code-command timeout (default: 30 minutes; a step may override)
     permission_mode: acceptEdits # Claude Code permissions: auto, acceptEdits (default), dontAsk, bypassPermissions
     disallowed_tools: ["Bash(rm:*)"] # Tool rules the agent may never use
+    budget: {max_usd: 2}         # Stop the loop once agentic calls cost this much (across resumes)
     exit_condition: llm_decides # or "pattern_match"
     exit_pattern: "DONE"        # For pattern_match
     context_window: 3           # Past iterations to include (default: 5)
@@ -433,6 +434,7 @@ agentic-loop:
 - ` + "`permission_mode`" + `: (string, default: ` + "`acceptEdits`" + `) How ` + "`claude-code`" + ` loop steps handle permission prompts: ` + "`auto`" + `, ` + "`acceptEdits`" + `, ` + "`dontAsk`" + `, or ` + "`bypassPermissions`" + `. Only ` + "`bypassPermissions`" + ` skips permission checks, so use it only when the user asks for it.
 - ` + "`disallowed_tools`" + `: (list) Claude Code tool rules the agent may never use, such as ` + "`Bash(rm:*)`" + ` or ` + "`WebFetch`" + `.
 - Workflows never commit, push, reset, check out or switch branches, stash, rebase, merge, or call ` + "`gh`" + `/` + "`glab`" + `. Claude Code steps are always denied these tools, and validation rejects such commands in quality gates, repair commands and ` + "`tool:`" + ` inputs/outputs. Leave committing and publishing to the user.
+- ` + "`budget`" + `: (map) ` + "`{max_usd: N}`" + ` caps what ` + "`claude-code`" + ` calls may spend. Allowed on a loop (counted across resumes) and at the top level of the workflow (one run). Each call gets the remaining amount as its own cap; when it runs out the loop stops with status ` + "`budget_exhausted`" + ` and keeps its state. Resume with ` + "`comanda process <file> --budget <higher USD>`" + `.
 - ` + "`exit_condition`" + `: (string) How to detect completion:
   - ` + "`llm_decides`" + `: Exits when output ends with "DONE", "COMPLETE", or "FINISHED" (case-insensitive). Works when these words appear at the very end of the output, at the end of any line, or as the entire output.
   - ` + "`pattern_match`" + `: Exits when output matches ` + "`exit_pattern`" + ` regex
@@ -1833,6 +1835,7 @@ agentic-loop:
     claude_timeout_seconds: 1800 # Per-Claude-Code-command timeout (default: 30 minutes; a step may override)
     permission_mode: acceptEdits # Claude Code permissions: auto, acceptEdits (default), dontAsk, bypassPermissions
     disallowed_tools: ["Bash(rm:*)"] # Tool rules the agent may never use
+    budget: {max_usd: 2}         # Stop the loop once agentic calls cost this much (across resumes)
     exit_condition: llm_decides # or "pattern_match"
     exit_pattern: "DONE"        # For pattern_match
     context_window: 3           # Past iterations to include (default: 5)
@@ -1865,6 +1868,7 @@ agentic-loop:
 - ` + "`permission_mode`" + `: (string, default: ` + "`acceptEdits`" + `) How ` + "`claude-code`" + ` loop steps handle permission prompts: ` + "`auto`" + `, ` + "`acceptEdits`" + `, ` + "`dontAsk`" + `, or ` + "`bypassPermissions`" + `. Only ` + "`bypassPermissions`" + ` skips permission checks, so use it only when the user asks for it.
 - ` + "`disallowed_tools`" + `: (list) Claude Code tool rules the agent may never use, such as ` + "`Bash(rm:*)`" + ` or ` + "`WebFetch`" + `.
 - Workflows never commit, push, reset, check out or switch branches, stash, rebase, merge, or call ` + "`gh`" + `/` + "`glab`" + `. Claude Code steps are always denied these tools, and validation rejects such commands in quality gates, repair commands and ` + "`tool:`" + ` inputs/outputs. Leave committing and publishing to the user.
+- ` + "`budget`" + `: (map) ` + "`{max_usd: N}`" + ` caps what ` + "`claude-code`" + ` calls may spend. Allowed on a loop (counted across resumes) and at the top level of the workflow (one run). Each call gets the remaining amount as its own cap; when it runs out the loop stops with status ` + "`budget_exhausted`" + ` and keeps its state. Resume with ` + "`comanda process <file> --budget <higher USD>`" + `.
 - ` + "`exit_condition`" + `: (string) How to detect completion:
   - ` + "`llm_decides`" + `: Exits when output ends with "DONE", "COMPLETE", or "FINISHED" (case-insensitive). Works when these words appear at the very end of the output, at the end of any line, or as the entire output.
   - ` + "`pattern_match`" + `: Exits when output matches ` + "`exit_pattern`" + ` regex

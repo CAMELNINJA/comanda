@@ -654,3 +654,17 @@ func TestClaudeCodeAgenticIsErrorWithZeroExit(t *testing.T) {
 		t.Fatalf("result = %+v", result)
 	}
 }
+
+func TestClaudeCodeBuildArgsAgenticMaxBudget(t *testing.T) {
+	provider := NewClaudeCodeProvider()
+	args := provider.buildArgsAgentic("claude-code", []string{"/tmp"}, nil, AgenticOptions{MaxBudgetUSD: 0.0249999})
+	if !containsSequence(args, []string{"--max-budget-usd", "0.0249"}) {
+		t.Fatalf("args %v missing --max-budget-usd 0.0249", args)
+	}
+	args = provider.buildArgsAgentic("claude-code", []string{"/tmp"}, nil, AgenticOptions{})
+	for _, arg := range args {
+		if arg == "--max-budget-usd" {
+			t.Fatalf("no budget set but args contain --max-budget-usd: %v", args)
+		}
+	}
+}

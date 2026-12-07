@@ -2,6 +2,7 @@ package processor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -158,6 +159,13 @@ func (p *Processor) processAgenticLoopWithFile(loopName string, config *AgenticL
 	// Only calls made from here on belong to this loop
 	loopCtx.callMark = p.agenticCallCount()
 
+	// Budget: a resumed loop counts what it spent in earlier runs
+	budgetName := config.Name
+	if budgetName == "" {
+		budgetName = loopName
+	}
+	defer p.pushLoopBudget(budgetName, config.Budget, loopCtx.TotalCostUSD)()
+
 	// Create timeout context (0 = no timeout)
 	var ctx context.Context
 	var cancel context.CancelFunc
@@ -225,10 +233,15 @@ func (p *Processor) processAgenticLoopWithFile(loopName string, config *AgenticL
 			if p.streamLog != nil {
 				p.streamLog.LogError(finalErr)
 			}
-			// Save failed state
+			// Save failed state. The iteration did not finish, so it is not
+			// counted: a resume runs it again.
 			if config.Stateful {
 				state := p.loopState(loopCtx, config, workflowFile)
+				state.Iteration = loopCtx.Iteration - 1
 				state.Status = "failed"
+				if errors.Is(err, ErrBudgetExhausted) {
+					state.Status = LoopStatusBudgetExhausted
+				}
 				if saveErr := stateManager.SaveState(state); saveErr != nil {
 					p.debugf("Warning: Failed to save failed state: %v", saveErr)
 				}

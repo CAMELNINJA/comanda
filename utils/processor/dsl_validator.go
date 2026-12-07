@@ -90,6 +90,10 @@ func ValidateWorkflowStructure(yamlContent string) ValidationResult {
 		if stepName == "agentic-loop" || stepName == "loops" || stepName == "execute_loops" || stepName == "workflow" {
 			continue
 		}
+		if stepName == "budget" {
+			result.Errors = append(result.Errors, validateBudget("budget", stepValue)...)
+			continue
+		}
 
 		if stepName == "defer" || stepName == "steps" {
 			result.Errors = append(result.Errors, validateStepCollection(stepName, stepValue)...)
@@ -559,6 +563,10 @@ func validateAgenticLoopConfig(stepName string, loopMap map[string]interface{}) 
 				})
 			}
 		}
+	}
+
+	if budget, ok := loopMap["budget"]; ok {
+		errors = append(errors, validateBudget(stepName+".budget", budget)...)
 	}
 
 	if mode, ok := loopMap["permission_mode"]; ok {
@@ -1093,4 +1101,31 @@ func validateStepChaining(workflow map[string]interface{}) []ValidationError {
 	}
 
 	return errors
+}
+
+// validateBudget checks a budget block: a map with a positive max_usd.
+func validateBudget(field string, value interface{}) []ValidationError {
+	budget, ok := value.(map[string]interface{})
+	if !ok {
+		return []ValidationError{{
+			Field:   field,
+			Message: "budget must be a map",
+			Fix:     "Use 'budget: {max_usd: 5}'.",
+		}}
+	}
+	var maxUSD float64
+	switch v := budget["max_usd"].(type) {
+	case int:
+		maxUSD = float64(v)
+	case float64:
+		maxUSD = v
+	}
+	if maxUSD <= 0 {
+		return []ValidationError{{
+			Field:   field,
+			Message: "budget.max_usd must be a positive number",
+			Fix:     "Set the spending cap in US dollars, e.g. 'budget: {max_usd: 5}'.",
+		}}
+	}
+	return nil
 }

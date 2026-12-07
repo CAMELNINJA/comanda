@@ -87,6 +87,8 @@ type AgenticOptions struct {
 	// DisallowedTools lists tool rules the agent may never use, e.g.
 	// "Bash(git push:*)".
 	DisallowedTools []string
+	// MaxBudgetUSD caps what this call may spend. Zero means no cap.
+	MaxBudgetUSD float64
 }
 
 // AgenticResult is the outcome of one agentic call, with the metadata the
