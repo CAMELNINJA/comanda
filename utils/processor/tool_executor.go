@@ -377,6 +377,11 @@ func (te *ToolExecutor) Execute(command string, stdin string) (stdout string, st
 	if !allowed {
 		return "", "", fmt.Errorf("tool execution denied: %s", reason)
 	}
+	// The allowlist only looks at the first command; history and remote
+	// operations are refused anywhere in the pipeline.
+	if err := CheckForbiddenCommand(command); err != nil {
+		return "", "", fmt.Errorf("tool execution denied: %w", err)
+	}
 
 	if te.debugFunc != nil {
 		te.debugFunc("Executing tool command: %s", command)

@@ -73,13 +73,7 @@ func checkValueKeys(path string, value interface{}, t reflect.Type) []Validation
 			return nil // shape errors are reported by the type-specific checks
 		}
 		if t == agenticLoopConfigType {
-			errs := checkAgenticLoopKeys(path, m)
-			// Inline loop sub-steps inherit fields such as model from the
-			// parent step, so only their keys are checked here.
-			forEachLoopStep(m["steps"], func(stepName string, stepMap map[string]interface{}) {
-				errs = append(errs, checkStepKeys(path+".steps."+stepName, stepMap)...)
-			})
-			return errs
+			return nil // walkWorkflow visits loop configs and their steps
 		}
 		if reflect.PointerTo(t).Implements(yamlUnmarshalerType) {
 			return nil // custom syntax, e.g. memory: true | {recall: ...}
@@ -200,34 +194,69 @@ func ValidateWorkflowKeys(yamlContent string) []ValidationError {
 		return nil
 	}
 
-	names := make([]string, 0, len(workflow))
-	for name := range workflow {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-
 	var errs []ValidationError
-	for _, name := range names {
+	for _, name := range sortedKeys(workflow) {
+		switch name {
+		case "workflow":
+			errs = append(errs, checkValueKeys(name, workflow[name], reflect.TypeOf(map[string]*WorkflowNode{}))...)
+		case "worktrees":
+			errs = append(errs, checkValueKeys(name, workflow[name], reflect.TypeOf(WorktreeConfig{}))...)
+		}
+	}
+	walkWorkflow(workflow,
+		func(path string, stepMap map[string]interface{}) {
+			errs = append(errs, checkStepKeys(path, stepMap)...)
+		},
+		func(path string, loopMap map[string]interface{}) {
+			errs = append(errs, checkAgenticLoopKeys(path, loopMap)...)
+		})
+	return errs
+}
+
+// walkWorkflow calls visitStep for every step definition (top-level,
+// grouped, deferred, loop and inline-loop sub-steps) and visitLoop for every
+// loop configuration (loops entries, the agentic-loop config block and
+// inline agentic_loop blocks), with a dotted path for messages.
+func walkWorkflow(workflow map[string]interface{}, visitStep, visitLoop func(path string, m map[string]interface{})) {
+	var walkStep func(path string, stepMap map[string]interface{})
+	walkLoop := func(path string, loopMap map[string]interface{}) {
+		visitLoop(path, loopMap)
+		forEachLoopStep(loopMap["steps"], func(stepName string, stepMap map[string]interface{}) {
+			walkStep(path+".steps."+stepName, stepMap)
+		})
+	}
+	walkStep = func(path string, stepMap map[string]interface{}) {
+		visitStep(path, stepMap)
+		if loopMap, ok := stepMap["agentic_loop"].(map[string]interface{}); ok {
+			walkLoop(path+".agentic_loop", loopMap)
+		}
+	}
+
+	for _, name := range sortedKeys(workflow) {
 		value := workflow[name]
 		switch name {
-		case "execute_loops", "parallel":
+		case "execute_loops", "parallel", "workflow", "worktrees":
 			continue
-		case "workflow":
-			errs = append(errs, checkValueKeys(name, value, reflect.TypeOf(map[string]*WorkflowNode{}))...)
-		case "worktrees":
-			errs = append(errs, checkValueKeys(name, value, reflect.TypeOf(WorktreeConfig{}))...)
 		case "loops":
-			errs = append(errs, checkValueKeys(name, value, reflect.TypeOf(map[string]*AgenticLoopConfig{}))...)
+			loops, ok := value.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			for _, loopName := range sortedKeys(loops) {
+				if loopMap, ok := loops[loopName].(map[string]interface{}); ok {
+					walkLoop(name+"."+loopName, loopMap)
+				}
+			}
 		case "agentic-loop":
 			block, ok := value.(map[string]interface{})
 			if !ok {
 				continue
 			}
 			if config, ok := block["config"].(map[string]interface{}); ok {
-				errs = append(errs, checkAgenticLoopKeys(name+".config", config)...)
+				visitLoop(name+".config", config)
 			}
 			forEachLoopStep(block["steps"], func(stepName string, stepMap map[string]interface{}) {
-				errs = append(errs, checkStepKeys(name+".steps."+stepName, stepMap)...)
+				walkStep(name+".steps."+stepName, stepMap)
 			})
 		default:
 			stepMap, ok := value.(map[string]interface{})
@@ -237,15 +266,14 @@ func ValidateWorkflowKeys(yamlContent string) []ValidationError {
 			if name == "defer" || name == "steps" || isStepCollection(value) {
 				for _, childName := range sortedKeys(stepMap) {
 					if childMap, ok := stepMap[childName].(map[string]interface{}); ok {
-						errs = append(errs, checkStepKeys(name+"."+childName, childMap)...)
+						walkStep(name+"."+childName, childMap)
 					}
 				}
 				continue
 			}
-			errs = append(errs, checkStepKeys(name, stepMap)...)
+			walkStep(name, stepMap)
 		}
 	}
-	return errs
 }
 
 func sortedKeys(m map[string]interface{}) []string {
