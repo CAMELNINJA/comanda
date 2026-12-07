@@ -527,9 +527,13 @@ func (p *Processor) executeLoopSteps(loopCtx *LoopContext, loopConfig *AgenticLo
 		stepStart := time.Now()
 		current := stepToExecute
 		current.Name = stepKey
+		guard := p.startReadOnlyGuard(stepToExecute)
 		p.setCurrentLoopStep(&current)
 		result, err := p.processStep(stepToExecute, false, "")
 		p.setCurrentLoopStep(nil)
+		if err == nil {
+			err = guard.verify(stepKey)
+		}
 
 		// Log step completion
 		if p.streamLog != nil {
