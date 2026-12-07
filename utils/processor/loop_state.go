@@ -28,6 +28,11 @@ type LoopState struct {
 	WorkflowFile       string              `json:"workflow_file"`
 	WorkflowChecksum   string              `json:"workflow_checksum"` // Detect workflow changes
 	QualityGateResults []QualityGateResult `json:"quality_gate_results,omitempty"`
+
+	TotalCostUSD    float64       `json:"total_cost_usd,omitempty"`    // Cost of all agentic calls so far
+	LastSessionID   string        `json:"last_session_id,omitempty"`   // Most recent provider session (claude --resume <id>)
+	LastSessionStep string        `json:"last_session_step,omitempty"` // Step that produced LastSessionID
+	LastCalls       []AgenticCall `json:"last_calls,omitempty"`        // Calls of the latest iteration, including a failed one
 }
 
 // LoopStateManager handles persistence of loop states
@@ -256,17 +261,24 @@ func loopStateFromContext(ctx *LoopContext, name string, config *AgenticLoopConf
 		ExitPattern:      config.ExitPattern,
 		WorkflowFile:     workflowFile,
 		WorkflowChecksum: checksum,
+		TotalCostUSD:     ctx.TotalCostUSD,
+		LastSessionID:    ctx.LastSessionID,
+		LastSessionStep:  ctx.LastSessionStep,
+		LastCalls:        ctx.IterationCalls,
 	}
 }
 
 // stateToLoopContext converts a LoopState back to a LoopContext for resuming
 func stateToLoopContext(state *LoopState) *LoopContext {
 	return &LoopContext{
-		Iteration:      state.Iteration,
-		PreviousOutput: state.PreviousOutput,
-		History:        state.History,
-		StartTime:      state.StartTime,
-		CurrentActions: state.CurrentActions,
+		Iteration:       state.Iteration,
+		PreviousOutput:  state.PreviousOutput,
+		History:         state.History,
+		StartTime:       state.StartTime,
+		CurrentActions:  state.CurrentActions,
+		TotalCostUSD:    state.TotalCostUSD,
+		LastSessionID:   state.LastSessionID,
+		LastSessionStep: state.LastSessionStep,
 	}
 }
 

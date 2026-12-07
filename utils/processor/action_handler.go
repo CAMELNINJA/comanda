@@ -343,8 +343,23 @@ func (p *Processor) sendAgenticPrompt(provider models.Provider, agentic models.A
 
 	workDir := p.getEffectiveWorkDir()
 	if withOptions, ok := provider.(models.AgenticOptionsProvider); ok {
-		opts := p.agenticOptions(config, p.getCurrentLoopStep())
-		return withOptions.SendPromptAgenticWithOptions(modelName, prompt, config.AllowedPaths, config.Tools, workDir, opts)
+		step := p.getCurrentLoopStep()
+		stepName := ""
+		var stepConfig *StepConfig
+		if step != nil {
+			stepName = step.Name
+			stepConfig = &step.Config
+		}
+		opts := p.agenticOptions(config, stepConfig)
+		result, err := withOptions.SendPromptAgenticWithOptions(modelName, prompt, config.AllowedPaths, config.Tools, workDir, opts)
+		p.recordAgenticCall(stepName, modelName, result)
+		if err != nil {
+			return "", err
+		}
+		if p.streamLog != nil && result.SessionID != "" {
+			p.streamLog.Log("  claude session %s ($%.4f)", result.SessionID, result.CostUSD)
+		}
+		return result.Text, nil
 	}
 	return agentic.SendPromptAgentic(modelName, prompt, config.AllowedPaths, config.Tools, workDir)
 }

@@ -27,3 +27,14 @@ func TestLoopGateSummary(t *testing.T) {
 		})
 	}
 }
+
+func TestFormatAgenticCall(t *testing.T) {
+	ok := formatAgenticCall(processor.AgenticCall{Step: "review", CostUSD: 0.0123, SessionID: "abc"})
+	if ok != "review: $0.0123, claude --resume abc" {
+		t.Errorf("formatAgenticCall() = %q", ok)
+	}
+	failed := formatAgenticCall(processor.AgenticCall{Step: "fix", IsError: true, Subtype: "error_max_turns"})
+	if failed != "fix: - (error: error_max_turns)" {
+		t.Errorf("formatAgenticCall() = %q", failed)
+	}
+}

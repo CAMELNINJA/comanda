@@ -35,7 +35,32 @@ var ErrClaudeCodeTimeout = errors.New("claude command timed out")
 // claudeCodeJSONEnvelope mirrors the shape returned by `claude --output-format json`.
 // Only the fields we actually consume are declared.
 type claudeCodeJSONEnvelope struct {
-	Result string `json:"result"`
+	Type              string            `json:"type"`
+	Subtype           string            `json:"subtype"`
+	IsError           bool              `json:"is_error"`
+	Result            string            `json:"result"`
+	SessionID         string            `json:"session_id"`
+	TotalCostUSD      float64           `json:"total_cost_usd"`
+	NumTurns          int               `json:"num_turns"`
+	StructuredOutput  json.RawMessage   `json:"structured_output"`
+	PermissionDenials []json.RawMessage `json:"permission_denials"`
+}
+
+// parseClaudeCodeEnvelope decodes the JSON envelope printed by
+// `--output-format json`. ok is false when stdout is not such an envelope.
+func parseClaudeCodeEnvelope(stdout string) (env claudeCodeJSONEnvelope, ok bool) {
+	trimmed := strings.TrimSpace(stdout)
+	if trimmed == "" || trimmed[0] != '{' {
+		return env, false
+	}
+	if err := json.Unmarshal([]byte(trimmed), &env); err != nil {
+		return env, false
+	}
+	// "type":"result" marks the CLI's own envelope (older CLIs may omit it).
+	if env.Type != "" && env.Type != "result" {
+		return env, false
+	}
+	return env, true
 }
 
 // extractClaudeCodeResult unwraps the JSON envelope produced by `--output-format json`
@@ -46,15 +71,8 @@ type claudeCodeJSONEnvelope struct {
 // outputs would otherwise see metadata like `"contextWindow":200000` and treat it as
 // agent prose — yielding spurious exits and unreadable log files.
 func extractClaudeCodeResult(stdout string) string {
-	trimmed := strings.TrimSpace(stdout)
-	if trimmed == "" || trimmed[0] != '{' {
-		return stdout
-	}
-	var env claudeCodeJSONEnvelope
-	if err := json.Unmarshal([]byte(trimmed), &env); err != nil {
-		return stdout
-	}
-	if env.Result == "" {
+	env, ok := parseClaudeCodeEnvelope(stdout)
+	if !ok || env.Result == "" {
 		return stdout
 	}
 	return env.Result
@@ -241,18 +259,25 @@ func (c *ClaudeCodeProvider) SendPromptWithFile(modelName string, prompt string,
 
 // SendPromptAgentic sends a prompt with full tool access for agentic mode
 func (c *ClaudeCodeProvider) SendPromptAgentic(modelName string, prompt string, allowedPaths []string, tools []string, workDir string) (string, error) {
-	return c.SendPromptAgenticWithOptions(modelName, prompt, allowedPaths, tools, workDir, AgenticOptions{})
+	result, err := c.SendPromptAgenticWithOptions(modelName, prompt, allowedPaths, tools, workDir, AgenticOptions{})
+	if err != nil {
+		return "", err
+	}
+	return result.Text, nil
 }
 
 // SendPromptAgenticWithOptions is SendPromptAgentic with per-call options.
-func (c *ClaudeCodeProvider) SendPromptAgenticWithOptions(modelName string, prompt string, allowedPaths []string, tools []string, workDir string, opts AgenticOptions) (string, error) {
+// It returns the call's metadata (cost, session) alongside the text. When the
+// CLI ran but failed, both a non-nil result (with the cost spent) and an error
+// are returned.
+func (c *ClaudeCodeProvider) SendPromptAgenticWithOptions(modelName string, prompt string, allowedPaths []string, tools []string, workDir string, opts AgenticOptions) (*AgenticResult, error) {
 	c.debugf("Preparing to send agentic prompt via Claude Code")
 	c.debugf("Prompt length: %d characters, allowed paths: %v, tools: %v", len(prompt), allowedPaths, tools)
 
 	// Expand paths (handle ~, $HOME, etc.) before validation
 	expandedPaths, err := fileutil.ExpandPaths(allowedPaths)
 	if err != nil {
-		return "", fmt.Errorf("failed to expand allowed_paths: %w", err)
+		return nil, fmt.Errorf("failed to expand allowed_paths: %w", err)
 	}
 
 	// Validate all allowed paths exist (do this first to fail fast on bad config)
@@ -263,7 +288,7 @@ func (c *ClaudeCodeProvider) SendPromptAgenticWithOptions(modelName string, prom
 		}
 	}
 	if len(missingPaths) > 0 {
-		return "", fmt.Errorf("allowed_path(s) do not exist:\n  • %s\n\n💡 Tip: If allowed_paths is empty, comanda will auto-infer from the workflow directory or cwd",
+		return nil, fmt.Errorf("allowed_path(s) do not exist:\n  • %s\n\n💡 Tip: If allowed_paths is empty, comanda will auto-infer from the workflow directory or cwd",
 			strings.Join(missingPaths, "\n  • "))
 	}
 
@@ -272,12 +297,12 @@ func (c *ClaudeCodeProvider) SendPromptAgenticWithOptions(modelName string, prom
 
 	if c.binaryPath == "" {
 		if err := c.Configure("LOCAL"); err != nil {
-			return "", err
+			return nil, err
 		}
 	}
 
 	if !IsValidClaudePermissionMode(opts.PermissionMode) {
-		return "", fmt.Errorf("invalid permission_mode %q (valid: %s)", opts.PermissionMode, strings.Join(ValidClaudePermissionModes, ", "))
+		return nil, fmt.Errorf("invalid permission_mode %q (valid: %s)", opts.PermissionMode, strings.Join(ValidClaudePermissionModes, ", "))
 	}
 
 	// Build agentic args. Send the prompt on stdin, not as a positional
@@ -286,22 +311,37 @@ func (c *ClaudeCodeProvider) SendPromptAgenticWithOptions(modelName string, prom
 
 	c.debugf("Executing agentic: %s %v", c.binaryPath, args)
 
-	// Use retry mechanism for execution
-	result, err := retry.WithRetry(
+	// Cost is summed over retried attempts: each one was billed.
+	var spentUSD float64
+	var last *AgenticResult
+	_, err = retry.WithRetry(
 		func() (interface{}, error) {
-			return c.executeCommand(args, prompt, workDir, opts.Timeout)
+			stdout, stderr, runErr := c.runCommand(args, prompt, workDir, opts.Timeout)
+			last = agenticResultFromStdout(stdout)
+			spentUSD += last.CostUSD
+			if runErr != nil {
+				if errors.Is(runErr, ErrClaudeCodeTimeout) {
+					return nil, runErr
+				}
+				return nil, formatClaudeCommandError(runErr, stdout, stderr)
+			}
+			if last.IsError {
+				return nil, fmt.Errorf("claude reported an error: %s", strings.TrimSpace(last.Text))
+			}
+			return nil, nil
 		},
 		isRetryableClaudeError,
 		retry.DefaultRetryConfig,
 	)
-
+	if last != nil {
+		last.CostUSD = spentUSD
+	}
 	if err != nil {
-		return "", err
+		return last, err
 	}
 
-	response := extractClaudeCodeResult(result.(string))
-	c.debugf("Agentic command completed, response length: %d characters", len(response))
-	return response, nil
+	c.debugf("Agentic command completed: %d characters, $%.4f, session %s", len(last.Text), last.CostUSD, last.SessionID)
+	return last, nil
 }
 
 // getModelFlag returns the --model flag value for a given model name, or empty string if none needed
@@ -464,9 +504,23 @@ func (c *ClaudeCodeProvider) buildArgsAgentic(modelName string, allowedPaths []s
 	return args
 }
 
-// executeCommand runs the claude binary and captures output. A single deadline
-// covers the whole invocation; timeout <= 0 selects DefaultClaudeCodeTimeout.
+// executeCommand runs the claude binary and returns its stdout, or an error
+// that carries Claude's diagnostics.
 func (c *ClaudeCodeProvider) executeCommand(args []string, prompt string, workDir string, timeout time.Duration) (string, error) {
+	stdout, stderr, err := c.runCommand(args, prompt, workDir, timeout)
+	if err != nil {
+		if errors.Is(err, ErrClaudeCodeTimeout) {
+			return "", err
+		}
+		return "", formatClaudeCommandError(err, stdout, stderr)
+	}
+	return stdout, nil
+}
+
+// runCommand runs the claude binary and captures its output, which is
+// returned even when the command fails. A single deadline covers the whole
+// invocation; timeout <= 0 selects DefaultClaudeCodeTimeout.
+func (c *ClaudeCodeProvider) runCommand(args []string, prompt string, workDir string, timeout time.Duration) (stdoutText, stderrText string, err error) {
 	if timeout <= 0 {
 		timeout = DefaultClaudeCodeTimeout
 	}
@@ -508,20 +562,45 @@ func (c *ClaudeCodeProvider) executeCommand(args []string, prompt string, workDi
 		}
 	}()
 
-	err := cmd.Run()
+	err = cmd.Run()
 	elapsed := time.Since(startTime).Round(time.Second)
 	if ctx.Err() == context.DeadlineExceeded {
 		c.debugf("Command killed after %v: deadline exceeded", elapsed)
-		return "", fmt.Errorf("%w after %v", ErrClaudeCodeTimeout, timeout)
+		return stdout.String(), stderr.String(), fmt.Errorf("%w after %v", ErrClaudeCodeTimeout, timeout)
 	}
 	if err != nil {
-		stderrStr := stderr.String()
-		stdoutStr := stdout.String()
-		c.debugf("Command failed after %v: %v, stdout: %s, stderr: %s", elapsed, err, stdoutStr, stderrStr)
-		return "", formatClaudeCommandError(err, stdoutStr, stderrStr)
+		c.debugf("Command failed after %v: %v, stdout: %s, stderr: %s", elapsed, err, stdout.String(), stderr.String())
+		return stdout.String(), stderr.String(), err
 	}
 	c.debugf("Command completed successfully in %v", elapsed)
-	return stdout.String(), nil
+	return stdout.String(), stderr.String(), nil
+}
+
+// agenticResultFromStdout converts the CLI's JSON envelope into an
+// AgenticResult. Output that is not an envelope becomes the text as-is.
+func agenticResultFromStdout(stdout string) *AgenticResult {
+	env, ok := parseClaudeCodeEnvelope(stdout)
+	if !ok {
+		return &AgenticResult{Text: stdout}
+	}
+	text := env.Result
+	if text == "" && !env.IsError {
+		// Keep the previous behavior of extractClaudeCodeResult.
+		text = stdout
+	}
+	result := &AgenticResult{
+		Text:              text,
+		CostUSD:           env.TotalCostUSD,
+		SessionID:         env.SessionID,
+		IsError:           env.IsError,
+		Subtype:           env.Subtype,
+		NumTurns:          env.NumTurns,
+		PermissionDenials: len(env.PermissionDenials),
+	}
+	if len(env.StructuredOutput) > 0 && string(env.StructuredOutput) != "null" {
+		result.StructuredOutput = env.StructuredOutput
+	}
+	return result
 }
 
 // isRetryableClaudeError retries transient failures but never a deadline we

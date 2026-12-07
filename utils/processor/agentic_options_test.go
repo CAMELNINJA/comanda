@@ -30,7 +30,7 @@ func TestSendAgenticPromptPassesStepTimeout(t *testing.T) {
 	fake := newFakeAgenticProvider()
 	p := &Processor{variables: map[string]string{}}
 	loop := &AgenticLoopConfig{AllowedPaths: []string{t.TempDir()}, ClaudeTimeoutSeconds: 60}
-	p.setCurrentLoopStep(&StepConfig{ClaudeTimeoutSeconds: 3})
+	p.setCurrentLoopStep(&Step{Name: "work", Config: StepConfig{ClaudeTimeoutSeconds: 3}})
 
 	if _, err := p.sendAgenticPrompt(fake, fake, "claude-code", "do it", loop); err != nil {
 		t.Fatalf("sendAgenticPrompt() error: %v", err)
