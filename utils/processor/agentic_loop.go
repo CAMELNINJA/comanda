@@ -246,6 +246,7 @@ func (p *Processor) processAgenticLoopWithFile(loopName string, config *AgenticL
 				state.Status = loopStopStatus(err)
 				state.QualityGateResults = loopCtx.GateResults
 				state.Resume = loopCtx.interruptedAt
+				state.StopReason = err.Error()
 				if saveErr := stateManager.SaveState(state); saveErr != nil {
 					p.debugf("Warning: Failed to save failed state: %v", saveErr)
 				}
@@ -266,6 +267,7 @@ func (p *Processor) processAgenticLoopWithFile(loopName string, config *AgenticL
 			Timestamp: time.Now(),
 			Calls:     loopCtx.IterationCalls,
 			CostUSD:   sumCallCost(loopCtx.IterationCalls),
+			Gates:     loopCtx.GateResults,
 		}
 		loopCtx.History = append(loopCtx.History, iteration)
 		loopCtx.PreviousOutput = output
@@ -283,6 +285,7 @@ func (p *Processor) processAgenticLoopWithFile(loopName string, config *AgenticL
 				if config.Stateful {
 					state := p.loopState(loopCtx, config, workflowFile)
 					state.Status = LoopStatusFailed
+					state.StopReason = gapsErr.Error()
 					if saveErr := stateManager.SaveState(state); saveErr != nil {
 						p.debugf("Warning: Failed to save failed state: %v", saveErr)
 					}
@@ -336,6 +339,7 @@ func (p *Processor) processAgenticLoopWithFile(loopName string, config *AgenticL
 		// Check exit condition
 		shouldExit, reason := p.checkExitCondition(config, exitInput)
 		if shouldExit {
+			loopCtx.stopReason = reason
 			p.debugf("Agentic loop '%s' exiting: %s", loopName, reason)
 			// Stream log exit
 			if p.streamLog != nil {
@@ -345,14 +349,16 @@ func (p *Processor) processAgenticLoopWithFile(loopName string, config *AgenticL
 		}
 	}
 
-	if loopCtx.Iteration >= maxIterations {
+	if loopCtx.Iteration >= maxIterations && loopCtx.stopReason == "" {
 		p.debugf("Agentic loop '%s' reached max iterations (%d)", loopName, maxIterations)
+		loopCtx.stopReason = fmt.Sprintf("reached max_iterations (%d) without meeting the exit condition", maxIterations)
 	}
 
 	// Final state save
 	if config.Stateful {
 		finalState := p.loopState(loopCtx, config, workflowFile)
 		finalState.Status = "completed"
+		finalState.StopReason = loopCtx.stopReason
 		if err := stateManager.SaveState(finalState); err != nil {
 			p.debugf("Warning: Failed to save final state: %v", err)
 		} else {
@@ -381,6 +387,7 @@ func (p *Processor) runPreStepQualityGates(loopCtx *LoopContext, config *Agentic
 		state := p.loopState(loopCtx, config, workflowFile)
 		state.Iteration = loopCtx.Iteration - 1 // the iteration has not started
 		state.Status = loopStopStatus(err)
+		state.StopReason = err.Error()
 		state.QualityGateResults = gateResults
 		if saveErr := stateManager.SaveState(state); saveErr != nil {
 			p.debugf("Warning: Failed to save failed state: %v", saveErr)
