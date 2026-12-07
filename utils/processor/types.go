@@ -39,6 +39,8 @@ type AgenticLoopConfig struct {
 	TimeoutSeconds       int                      `yaml:"timeout_seconds"`              // Total timeout in seconds (default: 0 = no timeout)
 	CodexTimeoutSeconds  int                      `yaml:"codex_timeout_seconds"`        // Per-Codex-command timeout in seconds (default: 1200; 0 = provider default)
 	ClaudeTimeoutSeconds int                      `yaml:"claude_timeout_seconds"`       // Per-Claude-Code-command timeout in seconds (default: 1800; steps may override)
+	PermissionMode       string                   `yaml:"permission_mode,omitempty"`    // Claude Code permission mode: auto, acceptEdits (default), dontAsk, bypassPermissions
+	DisallowedTools      []string                 `yaml:"disallowed_tools,omitempty"`   // Tool rules the agent may never use, e.g. "Bash(rm:*)"
 	ExitCondition        string                   `yaml:"exit_condition"`               // Exit condition: llm_decides, pattern_match
 	ExitPattern          string                   `yaml:"exit_pattern"`                 // Regex pattern for pattern_match exit condition
 	ContextWindow        int                      `yaml:"context_window"`               // Number of past iterations to include in context (default: 5)

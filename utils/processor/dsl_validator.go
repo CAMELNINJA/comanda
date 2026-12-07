@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/kris-hansen/comanda/utils/models"
 	"gopkg.in/yaml.v3"
 )
 
@@ -554,6 +555,17 @@ func validateAgenticLoopConfig(stepName string, loopMap map[string]interface{}) 
 		}
 	}
 
+	if mode, ok := loopMap["permission_mode"]; ok {
+		modeStr, isString := mode.(string)
+		if !isString || modeStr == "" || !models.IsValidClaudePermissionMode(modeStr) {
+			errors = append(errors, ValidationError{
+				Field:   stepName,
+				Message: fmt.Sprintf("Invalid permission_mode '%v'", mode),
+				Fix:     fmt.Sprintf("Use one of: %s. Omit it for the default (%s).", strings.Join(models.ValidClaudePermissionModes, ", "), models.DefaultClaudePermissionMode),
+			})
+		}
+	}
+
 	// Validate max_iterations is positive if present
 	if maxIter, ok := loopMap["max_iterations"]; ok {
 		if num, ok := maxIter.(int); ok && num <= 0 {
@@ -639,6 +651,8 @@ func validateLoopsBlock(loopsValue interface{}) []ValidationError {
 			})
 			continue
 		}
+
+		errors = append(errors, validateAgenticLoopConfig(loopName, loopMap)...)
 
 		// Check for required 'steps' in each loop
 		if _, ok := loopMap["steps"]; !ok {

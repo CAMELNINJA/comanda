@@ -625,3 +625,30 @@ analyze:
 		t.Error("Expected error about missing variable reference")
 	}
 }
+
+func TestValidateWorkflowStructure_PermissionMode(t *testing.T) {
+	workflow := func(mode string) string {
+		return `
+loops:
+  build:
+    name: build
+    permission_mode: ` + mode + `
+    disallowed_tools: ["Bash(rm:*)"]
+    steps:
+      work:
+        input: NA
+        model: claude-code
+        action: "Do the work"
+        output: STDOUT
+`
+	}
+	for _, mode := range []string{"auto", "acceptEdits", "dontAsk", "bypassPermissions"} {
+		if result := ValidateWorkflowStructure(workflow(mode)); !result.Valid {
+			t.Errorf("permission_mode %s: expected valid, got %s", mode, result.ErrorSummary())
+		}
+	}
+	result := ValidateWorkflowStructure(workflow("plan"))
+	if result.Valid || !strings.Contains(result.ErrorSummary(), "Invalid permission_mode") {
+		t.Errorf("permission_mode plan: expected invalid permission_mode error, got valid=%v %s", result.Valid, result.ErrorSummary())
+	}
+}

@@ -43,3 +43,15 @@ func TestSendAgenticPromptPassesStepTimeout(t *testing.T) {
 		t.Fatalf("Timeout = %v, want 3s", calls[0].Opts.Timeout)
 	}
 }
+
+func TestAgenticOptionsPermissions(t *testing.T) {
+	p := &Processor{}
+	loop := &AgenticLoopConfig{PermissionMode: "dontAsk", DisallowedTools: []string{"Bash(rm:*)"}}
+	opts := p.agenticOptions(loop, &StepConfig{})
+	if opts.PermissionMode != "dontAsk" {
+		t.Errorf("PermissionMode = %q, want dontAsk", opts.PermissionMode)
+	}
+	if len(opts.DisallowedTools) != 1 || opts.DisallowedTools[0] != "Bash(rm:*)" {
+		t.Errorf("DisallowedTools = %v", opts.DisallowedTools)
+	}
+}

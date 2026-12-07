@@ -80,6 +80,13 @@ type AgenticProvider interface {
 type AgenticOptions struct {
 	// Timeout bounds a single provider invocation. Zero uses the provider default.
 	Timeout time.Duration
+	// PermissionMode selects how the provider handles tool permission prompts
+	// (Claude Code: auto, acceptEdits, dontAsk, bypassPermissions). Empty
+	// uses the provider default.
+	PermissionMode string
+	// DisallowedTools lists tool rules the agent may never use, e.g.
+	// "Bash(git push:*)".
+	DisallowedTools []string
 }
 
 // AgenticOptionsProvider is an optional AgenticProvider capability for

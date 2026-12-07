@@ -399,6 +399,8 @@ agentic-loop:
     timeout_seconds: 300        # Total timeout (default: 300)
     codex_timeout_seconds: 1200 # Per-Codex-command timeout (default: 20 minutes)
     claude_timeout_seconds: 1800 # Per-Claude-Code-command timeout (default: 30 minutes; a step may override)
+    permission_mode: acceptEdits # Claude Code permissions: auto, acceptEdits (default), dontAsk, bypassPermissions
+    disallowed_tools: ["Bash(rm:*)"] # Tool rules the agent may never use
     exit_condition: llm_decides # or "pattern_match"
     exit_pattern: "DONE"        # For pattern_match
     context_window: 3           # Past iterations to include (default: 5)
@@ -428,6 +430,8 @@ agentic-loop:
 - ` + "`timeout_seconds`" + `: (int, default: 0) Total time limit in seconds. **0 = no timeout** (loop runs until max_iterations or exit condition).
 - ` + "`codex_timeout_seconds`" + `: (int, default: 1200) Per-command watchdog for ` + "`openai-codex`" + ` loop steps. Set a positive value to override it; **0 uses the 20-minute provider default**. This does not change the loop-wide ` + "`timeout_seconds`" + ` setting.
 - ` + "`claude_timeout_seconds`" + `: (int, default: 1800) Per-command timeout for ` + "`claude-code`" + ` loop steps. A loop step can set its own ` + "`claude_timeout_seconds`" + ` to override the loop value. A timed-out command is killed and not retried.
+- ` + "`permission_mode`" + `: (string, default: ` + "`acceptEdits`" + `) How ` + "`claude-code`" + ` loop steps handle permission prompts: ` + "`auto`" + `, ` + "`acceptEdits`" + `, ` + "`dontAsk`" + `, or ` + "`bypassPermissions`" + `. Only ` + "`bypassPermissions`" + ` skips permission checks, so use it only when the user asks for it.
+- ` + "`disallowed_tools`" + `: (list) Claude Code tool rules the agent may never use, such as ` + "`Bash(rm:*)`" + ` or ` + "`WebFetch`" + `.
 - ` + "`exit_condition`" + `: (string) How to detect completion:
   - ` + "`llm_decides`" + `: Exits when output ends with "DONE", "COMPLETE", or "FINISHED" (case-insensitive). Works when these words appear at the very end of the output, at the end of any line, or as the entire output.
   - ` + "`pattern_match`" + `: Exits when output matches ` + "`exit_pattern`" + ` regex
@@ -1826,6 +1830,8 @@ agentic-loop:
     timeout_seconds: 300        # Total timeout (default: 300)
     codex_timeout_seconds: 1200 # Per-Codex-command timeout (default: 20 minutes)
     claude_timeout_seconds: 1800 # Per-Claude-Code-command timeout (default: 30 minutes; a step may override)
+    permission_mode: acceptEdits # Claude Code permissions: auto, acceptEdits (default), dontAsk, bypassPermissions
+    disallowed_tools: ["Bash(rm:*)"] # Tool rules the agent may never use
     exit_condition: llm_decides # or "pattern_match"
     exit_pattern: "DONE"        # For pattern_match
     context_window: 3           # Past iterations to include (default: 5)
@@ -1855,6 +1861,8 @@ agentic-loop:
 - ` + "`timeout_seconds`" + `: (int, default: 0) Total time limit in seconds. **0 = no timeout** (loop runs until max_iterations or exit condition).
 - ` + "`codex_timeout_seconds`" + `: (int, default: 1200) Per-command watchdog for ` + "`openai-codex`" + ` loop steps. Set a positive value to override it; **0 uses the 20-minute provider default**. This does not change the loop-wide ` + "`timeout_seconds`" + ` setting.
 - ` + "`claude_timeout_seconds`" + `: (int, default: 1800) Per-command timeout for ` + "`claude-code`" + ` loop steps. A loop step can set its own ` + "`claude_timeout_seconds`" + ` to override the loop value. A timed-out command is killed and not retried.
+- ` + "`permission_mode`" + `: (string, default: ` + "`acceptEdits`" + `) How ` + "`claude-code`" + ` loop steps handle permission prompts: ` + "`auto`" + `, ` + "`acceptEdits`" + `, ` + "`dontAsk`" + `, or ` + "`bypassPermissions`" + `. Only ` + "`bypassPermissions`" + ` skips permission checks, so use it only when the user asks for it.
+- ` + "`disallowed_tools`" + `: (list) Claude Code tool rules the agent may never use, such as ` + "`Bash(rm:*)`" + ` or ` + "`WebFetch`" + `.
 - ` + "`exit_condition`" + `: (string) How to detect completion:
   - ` + "`llm_decides`" + `: Exits when output ends with "DONE", "COMPLETE", or "FINISHED" (case-insensitive). Works when these words appear at the very end of the output, at the end of any line, or as the entire output.
   - ` + "`pattern_match`" + `: Exits when output matches ` + "`exit_pattern`" + ` regex
