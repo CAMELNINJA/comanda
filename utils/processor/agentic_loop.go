@@ -499,6 +499,10 @@ func (p *Processor) executeLoopSteps(loopCtx *LoopContext, loopConfig *AgenticLo
 		if currentAction, ok := loopCtx.CurrentActions[stepKey]; ok && currentAction != "" {
 			stepToExecute.Config.Action = currentAction
 		}
+		if stepToExecute.Config.Agent != "" && stepToExecute.Config.Model == nil {
+			// Claude Code with the agent's own model
+			stepToExecute.Config.Model = DefaultAgentModel
+		}
 		if loopConfig.ExitCondition == ExitConditionGaps && i == len(steps)-1 {
 			// The last step reviews the iteration and answers in the gaps schema
 			stepToExecute.Config.Action = withGapsInstruction(stepToExecute.Config.Action)
@@ -614,6 +618,9 @@ func (p *Processor) gateFixer(loopCtx *LoopContext, loopConfig *AgenticLoopConfi
 	}
 	return func(gate QualityGateConfig, attempt int, failure *QualityGateResult) error {
 		model := gate.Fix.Model
+		if model == "" && gate.Fix.Agent != "" {
+			model = DefaultAgentModel
+		}
 		if model == "" && gatesAfter >= 0 && gatesAfter < len(steps) {
 			if models := p.NormalizeStringSlice(steps[gatesAfter].Config.Model); len(models) > 0 {
 				model = models[0]
@@ -630,6 +637,7 @@ func (p *Processor) gateFixer(loopCtx *LoopContext, loopConfig *AgenticLoopConfi
 				Model:  model,
 				Action: buildGateFixPrompt(gate, attempt, failure),
 				Output: OutputSTDOUT,
+				Agent:  gate.Fix.Agent,
 			},
 		}
 		if p.streamLog != nil {
