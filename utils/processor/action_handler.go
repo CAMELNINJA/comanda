@@ -395,6 +395,9 @@ func (p *Processor) agenticOptions(loop *AgenticLoopConfig, step *StepConfig) mo
 	}
 	if step != nil {
 		opts.JSONSchema = step.jsonSchema
+		if step.ReadOnly {
+			opts.DisallowedTools = append(opts.DisallowedTools, readOnlyDeniedTools...)
+		}
 	}
 	if timeoutSeconds > 0 {
 		opts.Timeout = time.Duration(timeoutSeconds) * time.Second

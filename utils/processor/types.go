@@ -234,7 +234,8 @@ type StepConfig struct {
 	SkillArgs     map[string]string    `yaml:"args,omitempty"`           // Named arguments for skill invocation
 
 	// Agentic provider settings (apply to steps inside an agentic loop)
-	ClaudeTimeoutSeconds int `yaml:"claude_timeout_seconds,omitempty"` // Per-call Claude Code timeout; overrides the loop value
+	ClaudeTimeoutSeconds int  `yaml:"claude_timeout_seconds,omitempty"` // Per-call Claude Code timeout; overrides the loop value
+	ReadOnly             bool `yaml:"read_only,omitempty"`              // The step may not change files: no Edit/Write tools, and the work tree is verified unchanged
 
 	// jsonSchema is set at run time on the reviewing step of a loop with
 	// exit_condition: gaps. Unexported, so YAML cannot set it.
