@@ -643,10 +643,12 @@ func extractModelFromWorkflow(workflowFile string) string {
 
 // checkWorkflowKeys rejects a workflow before it runs if it has unknown keys
 // (yaml.Unmarshal drops them silently, so a misspelled setting would just not
-// apply) or shell commands that would commit, push or rewrite history.
+// apply), shell commands that would commit, push or rewrite history, or
+// Claude Code agents that do not exist.
 func checkWorkflowKeys(file string, content []byte) error {
 	problems := processor.ValidateWorkflowKeys(string(content))
 	problems = append(problems, processor.ValidateWorkflowCommands(string(content))...)
+	problems = append(problems, processor.ValidateWorkflowAgents(string(content))...)
 	if len(problems) == 0 {
 		return nil
 	}

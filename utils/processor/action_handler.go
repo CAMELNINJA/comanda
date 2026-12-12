@@ -395,6 +395,7 @@ func (p *Processor) agenticOptions(loop *AgenticLoopConfig, step *StepConfig) mo
 	}
 	if step != nil {
 		opts.JSONSchema = step.jsonSchema
+		opts.Agent = step.Agent
 		if step.ReadOnly {
 			opts.DisallowedTools = append(opts.DisallowedTools, readOnlyDeniedTools...)
 		}

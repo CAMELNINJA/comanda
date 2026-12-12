@@ -92,6 +92,8 @@ type AgenticOptions struct {
 	// JSONSchema, when set, asks for a final answer that validates against
 	// this JSON Schema; it is returned in AgenticResult.StructuredOutput.
 	JSONSchema string
+	// Agent runs the call as this Claude Code subagent (~/.claude/agents/<name>.md).
+	Agent string
 }
 
 // AgenticResult is the outcome of one agentic call, with the metadata the

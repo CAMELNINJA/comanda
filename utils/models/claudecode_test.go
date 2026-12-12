@@ -680,3 +680,20 @@ func TestClaudeCodeBuildArgsAgenticJSONSchema(t *testing.T) {
 		t.Fatalf("--disallowedTools must stay last: %v", args)
 	}
 }
+
+func TestClaudeCodeBuildArgsAgenticAgent(t *testing.T) {
+	provider := NewClaudeCodeProvider()
+	args := provider.buildArgsAgentic("claude-code", []string{"/tmp"}, nil, AgenticOptions{Agent: "reviewer"})
+	if !containsSequence(args, []string{"--agent", "reviewer"}) {
+		t.Fatalf("args %v missing --agent reviewer", args)
+	}
+	for _, arg := range args {
+		if arg == "--model" {
+			t.Fatalf("plain claude-code with an agent must not pass --model: %v", args)
+		}
+	}
+	args = provider.buildArgsAgentic("claude-code-sonnet", []string{"/tmp"}, nil, AgenticOptions{Agent: "reviewer"})
+	if !containsSequence(args, []string{"--model", "sonnet"}) {
+		t.Fatalf("an explicit model variant still overrides the agent's: %v", args)
+	}
+}

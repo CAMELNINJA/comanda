@@ -491,6 +491,12 @@ func (c *ClaudeCodeProvider) buildArgsAgentic(modelName string, allowedPaths []s
 	// Output as JSON for structured parsing
 	args = append(args, "--output-format", "json")
 
+	if opts.Agent != "" {
+		args = append(args, "--agent", opts.Agent)
+	}
+
+	// With an agent, a plain claude-code model passes no --model, so the
+	// agent's own model applies.
 	if model := c.getModelFlag(modelName); model != "" {
 		args = append(args, "--model", model)
 	}

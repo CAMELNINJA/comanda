@@ -133,6 +133,9 @@ func ValidateWorkflowStructure(yamlContent string) ValidationResult {
 	// Refuse commands that would commit, push or rewrite history
 	result.Errors = append(result.Errors, ValidateWorkflowCommands(yamlContent)...)
 
+	// Claude Code agents must exist
+	result.Errors = append(result.Errors, ValidateWorkflowAgents(yamlContent)...)
+
 	// Validate step chaining (variables and file dependencies)
 	chainingErrors := validateStepChaining(workflow)
 	result.Errors = append(result.Errors, chainingErrors...)
@@ -314,8 +317,12 @@ func validateStandardStep(stepName string, stepMap map[string]interface{}, hasAg
 	var errors []ValidationError
 	isResponsesStep := stepMap["type"] == "openai-responses"
 
-	// Required fields for standard steps
-	requiredFields := []string{"input", "model", "output"}
+	// Required fields for standard steps; a step run as a Claude Code agent
+	// may leave out the model to use the agent's own
+	requiredFields := []string{"input", "output"}
+	if _, hasAgent := stepMap["agent"]; !hasAgent {
+		requiredFields = append(requiredFields, "model")
+	}
 	if !isResponsesStep {
 		requiredFields = append(requiredFields, "action")
 	}

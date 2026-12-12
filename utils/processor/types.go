@@ -241,8 +241,9 @@ type StepConfig struct {
 	SkillArgs     map[string]string    `yaml:"args,omitempty"`           // Named arguments for skill invocation
 
 	// Agentic provider settings (apply to steps inside an agentic loop)
-	ClaudeTimeoutSeconds int  `yaml:"claude_timeout_seconds,omitempty"` // Per-call Claude Code timeout; overrides the loop value
-	ReadOnly             bool `yaml:"read_only,omitempty"`              // The step may not change files: no Edit/Write tools, and the work tree is verified unchanged
+	ClaudeTimeoutSeconds int    `yaml:"claude_timeout_seconds,omitempty"` // Per-call Claude Code timeout; overrides the loop value
+	ReadOnly             bool   `yaml:"read_only,omitempty"`              // The step may not change files: no Edit/Write tools, and the work tree is verified unchanged
+	Agent                string `yaml:"agent,omitempty"`                  // Claude Code subagent to run the step as (~/.claude/agents/<name>.md); model defaults to the agent's
 
 	// jsonSchema is set at run time on the reviewing step of a loop with
 	// exit_condition: gaps. Unexported, so YAML cannot set it.
@@ -385,7 +386,8 @@ type QualityGateConfig struct {
 // after each attempt.
 type GateFixConfig struct {
 	Prompt      string `yaml:"prompt"`                 // What the fixing agent should do
-	Model       string `yaml:"model,omitempty"`        // Defaults to the model of the step the gates follow
+	Model       string `yaml:"model,omitempty"`        // Defaults to the model of the step the gates follow (claude-code with an agent)
+	Agent       string `yaml:"agent,omitempty"`        // Claude Code subagent that does the fix
 	MaxAttempts int    `yaml:"max_attempts,omitempty"` // Fix-then-recheck rounds (default 2)
 }
 
