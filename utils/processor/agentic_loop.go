@@ -2,7 +2,6 @@ package processor
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -225,7 +224,9 @@ func (p *Processor) processAgenticLoopWithFile(loopName string, config *AgenticL
 			}
 		}
 
-		// Execute the loop steps
+		// Execute the loop steps; quality gates run inside, after the step
+		// named by quality_gates_after (default: the last step)
+		loopCtx.GateResults = nil
 		output, err := p.executeLoopSteps(loopCtx, config, config.Steps, iterationInput)
 		if err != nil {
 			finalErr = fmt.Errorf("error in agentic loop '%s' iteration %d: %w", loopName, loopCtx.Iteration, err)
@@ -233,15 +234,15 @@ func (p *Processor) processAgenticLoopWithFile(loopName string, config *AgenticL
 			if p.streamLog != nil {
 				p.streamLog.LogError(finalErr)
 			}
-			// Save failed state. The iteration did not finish, so it is not
-			// counted: a resume runs it again.
+			// Save the stopped state. The iteration did not finish, so it is
+			// not counted; a resume continues it at the step (or gate) that
+			// stopped it.
 			if config.Stateful {
 				state := p.loopState(loopCtx, config, workflowFile)
 				state.Iteration = loopCtx.Iteration - 1
-				state.Status = "failed"
-				if errors.Is(err, ErrBudgetExhausted) {
-					state.Status = LoopStatusBudgetExhausted
-				}
+				state.Status = loopStopStatus(err)
+				state.QualityGateResults = loopCtx.GateResults
+				state.Resume = loopCtx.interruptedAt
 				if saveErr := stateManager.SaveState(state); saveErr != nil {
 					p.debugf("Warning: Failed to save failed state: %v", saveErr)
 				}
@@ -267,27 +268,9 @@ func (p *Processor) processAgenticLoopWithFile(loopName string, config *AgenticL
 		loopCtx.PreviousOutput = output
 		finalOutput = output
 
-		// Run quality gates
-		if len(config.QualityGates) > 0 && !config.QualityGatesBeforeSteps {
-			p.debugf("Running %d quality gates for iteration %d", len(config.QualityGates), loopCtx.Iteration)
-			gateResults, err := RunQualityGates(config.QualityGates, p.getEffectiveWorkDir())
-
-			if err != nil {
-				p.debugf("Quality gate failure: %v", err)
-				// Save failed state
-				if config.Stateful {
-					state := p.loopState(loopCtx, config, workflowFile)
-					state.Status = "failed"
-					state.QualityGateResults = gateResults
-					if saveErr := stateManager.SaveState(state); saveErr != nil {
-						p.debugf("Warning: Failed to save failed state: %v", saveErr)
-					}
-				}
-				return finalOutput, fmt.Errorf("quality gate failed in iteration %d: %w", loopCtx.Iteration, err)
-			}
-
+		if len(loopCtx.GateResults) > 0 {
 			// Log gate results
-			for _, result := range gateResults {
+			for _, result := range loopCtx.GateResults {
 				if result.Passed {
 					p.debugf("Quality gate '%s' passed (attempts: %d, duration: %v)", result.GateName, result.Attempts, result.Duration)
 				} else {
@@ -296,13 +279,13 @@ func (p *Processor) processAgenticLoopWithFile(loopName string, config *AgenticL
 				}
 			}
 
-			// Persist gate outcomes even when a fail-open retry/skip allows the
+			// Persist gate outcomes even when a fail-open policy allows the
 			// loop to continue. Otherwise `loop status` cannot reveal a chronic
 			// gate failure after a successful checkpoint.
 			if config.Stateful {
 				state := p.loopState(loopCtx, config, workflowFile)
 				state.Status = "running"
-				state.QualityGateResults = gateResults
+				state.QualityGateResults = loopCtx.GateResults
 				if saveErr := stateManager.SaveState(state); saveErr != nil {
 					p.debugf("Warning: Failed to save quality gate results: %v", saveErr)
 				}
@@ -356,16 +339,18 @@ func (p *Processor) runPreStepQualityGates(loopCtx *LoopContext, config *Agentic
 	}
 
 	p.debugf("Running %d pre-step quality gates for iteration %d", len(config.QualityGates), loopCtx.Iteration)
-	gateResults, err := RunQualityGates(config.QualityGates, p.getEffectiveWorkDir())
+	gateResults, err := RunQualityGatesWithFixer(config.QualityGates, p.getEffectiveWorkDir(), p.gateFixer(config, 0))
 	if err == nil {
 		return nil
 	}
+	err = fmt.Errorf("%w: %w", ErrGateFailed, err)
 
 	p.debugf("Pre-step quality gate failure: %v", err)
 	if config.Stateful {
 		stateManager := NewLoopStateManager(p.getLoopStateDir())
 		state := p.loopState(loopCtx, config, workflowFile)
-		state.Status = "failed"
+		state.Iteration = loopCtx.Iteration - 1 // the iteration has not started
+		state.Status = loopStopStatus(err)
 		state.QualityGateResults = gateResults
 		if saveErr := stateManager.SaveState(state); saveErr != nil {
 			p.debugf("Warning: Failed to save failed state: %v", saveErr)
@@ -442,19 +427,43 @@ func (p *Processor) buildIterationContext(loopCtx *LoopContext, contextWindow in
 	return sb.String()
 }
 
-// executeLoopSteps runs the sub-steps within an agentic loop iteration.
+// executeLoopSteps runs the sub-steps within an agentic loop iteration and
+// the loop's quality gates after the step named by quality_gates_after (by
+// default the last step). If the iteration stops, loopCtx.interruptedAt
+// records where a resume should continue.
 func (p *Processor) executeLoopSteps(loopCtx *LoopContext, loopConfig *AgenticLoopConfig, steps []Step, input string) (string, error) {
 	var output string
+	loopCtx.interruptedAt = nil
 
 	// If no sub-steps, return error
 	if len(steps) == 0 {
 		return "", fmt.Errorf("agentic loop has no steps defined")
 	}
 
-	// Set the input for the first step
-	p.lastOutput = input
+	gatesAfter := -1
+	if len(loopConfig.QualityGates) > 0 && !loopConfig.QualityGatesBeforeSteps {
+		gatesAfter = loopGatesAfterIndex(loopConfig, steps)
+	}
 
-	for i, step := range steps {
+	// Set the input for the first step, or continue an interrupted iteration
+	first := 0
+	p.lastOutput = input
+	if resume := loopCtx.resume; resume != nil && resume.Iteration == loopCtx.Iteration {
+		loopCtx.resume = nil
+		first = resume.NextStep
+		p.lastOutput = resume.Input
+		output = resume.Input
+		p.debugf("Resuming iteration %d at step %d (gates first: %v)", loopCtx.Iteration, first+1, resume.RunGates)
+		if resume.RunGates && gatesAfter >= 0 {
+			if err := p.runLoopGates(loopCtx, loopConfig, steps, gatesAfter); err != nil {
+				return "", err
+			}
+		}
+	}
+	loopCtx.resume = nil
+
+	for i := first; i < len(steps); i++ {
+		step := steps[i]
 		stepKey := loopStepKey(step, i)
 		stepToExecute := step
 		if currentAction, ok := loopCtx.CurrentActions[stepKey]; ok && currentAction != "" {
@@ -482,6 +491,7 @@ func (p *Processor) executeLoopSteps(loopCtx *LoopContext, loopConfig *AgenticLo
 			p.streamLog.Log("  Input: %s", inputPreview)
 		}
 
+		stepInput := p.lastOutput
 		stepStart := time.Now()
 		current := stepToExecute
 		current.Name = stepKey
@@ -505,6 +515,7 @@ func (p *Processor) executeLoopSteps(loopCtx *LoopContext, loopConfig *AgenticLo
 		}
 
 		if err != nil {
+			loopCtx.interruptedAt = &LoopResumePoint{Iteration: loopCtx.Iteration, NextStep: i, Input: stepInput}
 			return "", err
 		}
 		output = result
@@ -513,9 +524,114 @@ func (p *Processor) executeLoopSteps(loopCtx *LoopContext, loopConfig *AgenticLo
 		if err := p.refineLoopStepPrompt(loopCtx, loopConfig, stepToExecute, stepKey, result); err != nil {
 			return "", err
 		}
+
+		if i == gatesAfter {
+			if err := p.runLoopGates(loopCtx, loopConfig, steps, gatesAfter); err != nil {
+				return "", err
+			}
+		}
 	}
 
 	return output, nil
+}
+
+// loopGatesAfterIndex returns the index of the step the loop's quality gates
+// follow: quality_gates_after, or the last step.
+func loopGatesAfterIndex(loopConfig *AgenticLoopConfig, steps []Step) int {
+	if loopConfig.QualityGatesAfter != "" {
+		for i, step := range steps {
+			if loopStepKey(step, i) == loopConfig.QualityGatesAfter {
+				return i
+			}
+		}
+	}
+	return len(steps) - 1
+}
+
+// runLoopGates runs the loop's quality gates after step gatesAfter. Steps
+// after the gates see the same input they would have without them. On a
+// stop, it records a resume point that re-runs the gates.
+func (p *Processor) runLoopGates(loopCtx *LoopContext, loopConfig *AgenticLoopConfig, steps []Step, gatesAfter int) error {
+	stepOutput := p.lastOutput
+	p.debugf("Running %d quality gates for iteration %d", len(loopConfig.QualityGates), loopCtx.Iteration)
+	results, err := RunQualityGatesWithFixer(loopConfig.QualityGates, p.getEffectiveWorkDir(), p.gateFixer(loopConfig, gatesAfter, steps...))
+	p.lastOutput = stepOutput
+	loopCtx.GateResults = results
+	if err != nil {
+		loopCtx.interruptedAt = &LoopResumePoint{Iteration: loopCtx.Iteration, NextStep: gatesAfter + 1, Input: stepOutput, RunGates: true}
+		return fmt.Errorf("%w: %w", ErrGateFailed, err)
+	}
+	return nil
+}
+
+// gateFixer returns the fixer for gates with on_fail: fix. The fix runs as an
+// agentic step whose model defaults to that of the step the gates follow.
+func (p *Processor) gateFixer(loopConfig *AgenticLoopConfig, gatesAfter int, steps ...Step) GateFixer {
+	if len(steps) == 0 {
+		steps = loopConfig.Steps
+	}
+	return func(gate QualityGateConfig, attempt int, failure *QualityGateResult) error {
+		model := gate.Fix.Model
+		if model == "" && gatesAfter >= 0 && gatesAfter < len(steps) {
+			if models := p.NormalizeStringSlice(steps[gatesAfter].Config.Model); len(models) > 0 {
+				model = models[0]
+			}
+		}
+		if model == "" {
+			return fmt.Errorf("fix for gate '%s' has no model; set fix.model", gate.Name)
+		}
+
+		fixStep := Step{
+			Name: "fix-" + gate.Name,
+			Config: StepConfig{
+				Input:  "NA",
+				Model:  model,
+				Action: buildGateFixPrompt(gate, attempt, failure),
+				Output: OutputSTDOUT,
+			},
+		}
+		if p.streamLog != nil {
+			p.streamLog.Log("🔧 Gate '%s' failed; fix attempt %d/%d", gate.Name, attempt, gateFixAttempts(gate))
+		}
+		saved := p.lastOutput
+		p.setCurrentLoopStep(&fixStep)
+		_, err := p.processStep(fixStep, false, "")
+		p.setCurrentLoopStep(nil)
+		p.lastOutput = saved
+		return err
+	}
+}
+
+// maxGateOutputBytes bounds how much gate output goes into a fix prompt.
+const maxGateOutputBytes = 12 * 1024
+
+// buildGateFixPrompt appends the failed gate's command and output to the
+// configured fix prompt.
+func buildGateFixPrompt(gate QualityGateConfig, attempt int, failure *QualityGateResult) string {
+	output := gateFailureOutput(failure)
+	if len(output) > maxGateOutputBytes {
+		output = "…(earlier output truncated)\n" + output[len(output)-maxGateOutputBytes:]
+	}
+	command := gate.Command
+	if command == "" {
+		command = gate.Type + " check"
+	}
+	var sb strings.Builder
+	sb.WriteString(strings.TrimSpace(gate.Fix.Prompt))
+	fmt.Fprintf(&sb, "\n\nThe quality gate %q failed (fix attempt %d of %d).\n", gate.Name, attempt, gateFixAttempts(gate))
+	fmt.Fprintf(&sb, "Command: %s\n", command)
+	if failure != nil {
+		if code, ok := failure.Details["exit_code"]; ok {
+			fmt.Fprintf(&sb, "Exit code: %v\n", code)
+		}
+		if failure.Message != "" {
+			fmt.Fprintf(&sb, "Result: %s\n", failure.Message)
+		}
+	}
+	sb.WriteString("Output:\n```\n")
+	sb.WriteString(strings.TrimRight(output, "\n"))
+	sb.WriteString("\n```\n")
+	return sb.String()
 }
 
 func (p *Processor) ensureLoopPromptState(loopCtx *LoopContext, steps []Step) {

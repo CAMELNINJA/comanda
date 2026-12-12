@@ -473,7 +473,18 @@ quality_gates:
   - name: tests
     command: "npm test"
     on_fail: skip             # Continue even if this fails
+
+  - name: lint-and-test
+    command: "make lint test"
+    on_fail: fix              # Run an agent fix step, then re-check
+    fix:
+      prompt: "Fix what the check reported. Change nothing else."
+      max_attempts: 2         # Fix-then-recheck rounds (default 2)
+      # model: claude-code-sonnet  # Default: model of the step the gates follow
+    on_exhausted: abort       # After attempts run out: abort (default) or continue
 ` + "```" + `
+
+Gates run after the last loop step by default. Set ` + "`quality_gates_after: <step name>`" + ` on the loop to run them right after that step instead, e.g. between an implementing step and a reviewing step.
 
 **Built-in Quality Gate Types:**
 - ` + "`syntax`" + `: Checks for syntax errors (Python, JS, Go, etc.)
@@ -481,9 +492,13 @@ quality_gates:
 - ` + "`test`" + `: Runs test commands with coverage reporting
 
 **Quality Gate Actions (` + "`on_fail`" + `):**
-- ` + "`retry`" + `: Retry the gate with backoff (exponential or linear)
-- ` + "`abort`" + `: Stop loop immediately and save state as "failed"
+- ` + "`retry`" + `: Retry the gate with backoff (exponential or linear); stops the loop when attempts run out unless ` + "`on_exhausted: continue`" + `
+- ` + "`fix`" + `: Run the ` + "`fix`" + ` agent step with the gate's output appended to its prompt, then run the gate again, up to ` + "`fix.max_attempts`" + ` times; stops the loop when attempts run out unless ` + "`on_exhausted: continue`" + `
+- ` + "`repair`" + `: Run ` + "`repair_command`" + ` once, then re-check
+- ` + "`abort`" + `: Stop loop immediately
 - ` + "`skip`" + `: Log warning and continue to next iteration
+
+A loop stopped by a gate is saved with status ` + "`gate_failed`" + `; rerunning the workflow resumes it by running the gates again.
 
 **Template Variables in Actions:**
 - ` + "`{{ loop.iteration }}`" + `: Current iteration number (1-based)
@@ -1906,7 +1921,18 @@ quality_gates:
   - name: tests
     command: "npm test"
     on_fail: skip             # Continue even if this fails
+
+  - name: lint-and-test
+    command: "make lint test"
+    on_fail: fix              # Run an agent fix step, then re-check
+    fix:
+      prompt: "Fix what the check reported. Change nothing else."
+      max_attempts: 2         # Fix-then-recheck rounds (default 2)
+      # model: claude-code-sonnet  # Default: model of the step the gates follow
+    on_exhausted: abort       # After attempts run out: abort (default) or continue
 ` + "```" + `
+
+Gates run after the last loop step by default. Set ` + "`quality_gates_after: <step name>`" + ` on the loop to run them right after that step instead, e.g. between an implementing step and a reviewing step.
 
 **Built-in Quality Gate Types:**
 - ` + "`syntax`" + `: Checks for syntax errors (Python, JS, Go, etc.)
@@ -1914,9 +1940,13 @@ quality_gates:
 - ` + "`test`" + `: Runs test commands with coverage reporting
 
 **Quality Gate Actions (` + "`on_fail`" + `):**
-- ` + "`retry`" + `: Retry the gate with backoff (exponential or linear)
-- ` + "`abort`" + `: Stop loop immediately and save state as "failed"
+- ` + "`retry`" + `: Retry the gate with backoff (exponential or linear); stops the loop when attempts run out unless ` + "`on_exhausted: continue`" + `
+- ` + "`fix`" + `: Run the ` + "`fix`" + ` agent step with the gate's output appended to its prompt, then run the gate again, up to ` + "`fix.max_attempts`" + ` times; stops the loop when attempts run out unless ` + "`on_exhausted: continue`" + `
+- ` + "`repair`" + `: Run ` + "`repair_command`" + ` once, then re-check
+- ` + "`abort`" + `: Stop loop immediately
 - ` + "`skip`" + `: Log warning and continue to next iteration
+
+A loop stopped by a gate is saved with status ` + "`gate_failed`" + `; rerunning the workflow resumes it by running the gates again.
 
 **Template Variables in Actions:**
 - ` + "`{{ loop.iteration }}`" + `: Current iteration number (1-based)

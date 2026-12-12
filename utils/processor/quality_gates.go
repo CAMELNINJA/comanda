@@ -311,8 +311,19 @@ func (g *TestGate) Check(ctx context.Context, workDir string) (*QualityGateResul
 	return result, nil
 }
 
-// RunQualityGates executes a list of quality gates with retry logic
+// GateFixer runs one fix attempt for a failed gate. failure is the gate's
+// latest failed result; attempt counts from 1.
+type GateFixer func(config QualityGateConfig, attempt int, failure *QualityGateResult) error
+
+// RunQualityGates executes a list of quality gates with retry logic. Gates
+// with on_fail: fix need RunQualityGatesWithFixer.
 func RunQualityGates(configs []QualityGateConfig, workDir string) ([]QualityGateResult, error) {
+	return RunQualityGatesWithFixer(configs, workDir, nil)
+}
+
+// RunQualityGatesWithFixer executes a list of quality gates; fixer handles
+// gates with on_fail: fix.
+func RunQualityGatesWithFixer(configs []QualityGateConfig, workDir string, fixer GateFixer) ([]QualityGateResult, error) {
 	var results []QualityGateResult
 	ctx := context.Background()
 
@@ -340,9 +351,23 @@ func RunQualityGates(configs []QualityGateConfig, workDir string) ([]QualityGate
 				// Continue to next gate
 				continue
 			case "retry":
-				// Retry only re-runs the command against unchanged state. It is
-				// intentionally fail-open once exhausted; the recorded result makes
-				// that outcome visible to operators and loop status.
+				// Retry only re-runs the command against unchanged state.
+				if gateContinuesWhenExhausted(config) {
+					continue
+				}
+				return results, fmt.Errorf("quality gate '%s' still failing after %d attempt(s) (on_fail: retry)", config.Name, result.Attempts)
+			case "fix":
+				fixed, fixErr := runGateFixes(ctx, gate, workDir, config, result, fixer)
+				if fixed != nil {
+					results[len(results)-1] = *fixed
+				}
+				if fixErr != nil {
+					return results, fixErr
+				}
+				if !fixed.Passed && !gateContinuesWhenExhausted(config) {
+					return results, fmt.Errorf("quality gate '%s' still failing after %d fix attempt(s): %s",
+						config.Name, gateFixAttempts(config), gateFailureSummary(fixed))
+				}
 				continue
 			case "repair":
 				repairOutput, repairErr := runGateRepair(ctx, config, workDir)
@@ -372,6 +397,71 @@ func RunQualityGates(configs []QualityGateConfig, workDir string) ([]QualityGate
 	}
 
 	return results, nil
+}
+
+// gateContinuesWhenExhausted reports whether the loop goes on after a gate's
+// retry or fix attempts run out. The default is to stop.
+func gateContinuesWhenExhausted(config QualityGateConfig) bool {
+	return config.OnExhausted == GateOnExhaustedContinue
+}
+
+func gateFixAttempts(config QualityGateConfig) int {
+	if config.Fix != nil && config.Fix.MaxAttempts > 0 {
+		return config.Fix.MaxAttempts
+	}
+	return DefaultGateFixAttempts
+}
+
+// runGateFixes alternates fix attempts and gate re-runs until the gate passes
+// or the attempts run out. It returns the gate's last result.
+func runGateFixes(ctx context.Context, gate QualityGate, workDir string, config QualityGateConfig, failure *QualityGateResult, fixer GateFixer) (*QualityGateResult, error) {
+	if config.Fix == nil || strings.TrimSpace(config.Fix.Prompt) == "" {
+		return failure, fmt.Errorf("quality gate '%s': on_fail: fix requires a fix block with a prompt", config.Name)
+	}
+	if fixer == nil {
+		return failure, fmt.Errorf("quality gate '%s': on_fail: fix is only supported inside agentic loops", config.Name)
+	}
+
+	attempts := failure.Attempts
+	last := failure
+	maxFixes := gateFixAttempts(config)
+	for fix := 1; fix <= maxFixes; fix++ {
+		if err := fixer(config, fix, last); err != nil {
+			return last, fmt.Errorf("quality gate '%s' fix attempt %d failed: %w", config.Name, fix, err)
+		}
+		verified, err := runGateWithRetry(ctx, gate, workDir, config)
+		if err != nil {
+			return last, fmt.Errorf("quality gate '%s' failed after fix attempt %d: %w", config.Name, fix, err)
+		}
+		attempts += verified.Attempts
+		verified.Attempts = attempts
+		if verified.Details == nil {
+			verified.Details = make(map[string]interface{})
+		}
+		verified.Details["fix_attempts"] = fix
+		last = verified
+		if verified.Passed {
+			break
+		}
+	}
+	return last, nil
+}
+
+// gateFailureOutput returns the captured output of a failed gate.
+func gateFailureOutput(result *QualityGateResult) string {
+	if result == nil || result.Details == nil {
+		return ""
+	}
+	output, _ := result.Details["output"].(string)
+	return output
+}
+
+// gateFailureSummary is a one-line description of a failed gate result.
+func gateFailureSummary(result *QualityGateResult) string {
+	if result == nil {
+		return ""
+	}
+	return result.Message
 }
 
 // runGateRepair runs a gate's repair command once before the gate is verified
