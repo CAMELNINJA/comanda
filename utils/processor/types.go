@@ -76,13 +76,22 @@ type LoopContext struct {
 	History        []LoopIteration   // History of all iterations
 	StartTime      time.Time         // When the loop started
 	CurrentActions map[string]string // Current prompt/action for each loop step
+
+	TotalCostUSD    float64       // Cost of all agentic calls in this loop, across resumes
+	IterationCalls  []AgenticCall // Agentic calls made in the current iteration so far
+	LastSessionID   string        // Most recent provider session
+	LastSessionStep string        // Step that produced LastSessionID
+
+	callMark int // Processor call-log position already collected into this context
 }
 
 // LoopIteration represents a single iteration's state
 type LoopIteration struct {
-	Index     int       // Iteration index
-	Output    string    // Output from this iteration
-	Timestamp time.Time // When this iteration completed
+	Index     int           // Iteration index
+	Output    string        // Output from this iteration
+	Timestamp time.Time     // When this iteration completed
+	Calls     []AgenticCall `json:"calls,omitempty"`    // Agentic calls made in this iteration
+	CostUSD   float64       `json:"cost_usd,omitempty"` // Cost of this iteration's agentic calls
 }
 
 // ChunkConfig represents the configuration for chunking a large file

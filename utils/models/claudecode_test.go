@@ -592,3 +592,65 @@ func TestResolvePath(t *testing.T) {
 		})
 	}
 }
+
+func TestAgenticResultFromStdout(t *testing.T) {
+	// Real shape of `claude -p --output-format json --json-schema ...`.
+	stdout := `{"type":"result","subtype":"success","is_error":false,"result":"done","session_id":"bbc8",` +
+		`"total_cost_usd":0.0064,"structured_output":{"gaps":[]},"num_turns":2,"permission_denials":[{"tool_name":"Bash"}]}`
+	got := agenticResultFromStdout(stdout)
+	if got.Text != "done" || got.SessionID != "bbc8" || got.CostUSD != 0.0064 || got.NumTurns != 2 || got.IsError {
+		t.Fatalf("unexpected result: %+v", got)
+	}
+	if got.PermissionDenials != 1 || got.Subtype != "success" {
+		t.Fatalf("denials/subtype = %d/%q", got.PermissionDenials, got.Subtype)
+	}
+	if string(got.StructuredOutput) != `{"gaps":[]}` {
+		t.Fatalf("StructuredOutput = %s", got.StructuredOutput)
+	}
+
+	plain := agenticResultFromStdout("plain text")
+	if plain.Text != "plain text" || plain.CostUSD != 0 || plain.StructuredOutput != nil {
+		t.Fatalf("plain output: %+v", plain)
+	}
+}
+
+func TestClaudeCodeAgenticReportsCostOfFailedCall(t *testing.T) {
+	dir := t.TempDir()
+	binaryPath := filepath.Join(dir, "fake-claude")
+	script := "#!/bin/sh\ncat >/dev/null\n" +
+		`echo '{"type":"result","subtype":"error_max_budget_usd","is_error":true,"result":"","session_id":"s1","total_cost_usd":0.05}'` +
+		"\nexit 1\n"
+	if err := os.WriteFile(binaryPath, []byte(script), 0o755); err != nil {
+		t.Fatalf("write fake claude: %v", err)
+	}
+	provider := NewClaudeCodeProvider()
+	provider.binaryPath = binaryPath
+
+	result, err := provider.SendPromptAgenticWithOptions("claude-code", "x", []string{dir}, nil, dir, AgenticOptions{})
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if result == nil || result.CostUSD != 0.05 || result.SessionID != "s1" || result.Subtype != "error_max_budget_usd" {
+		t.Fatalf("result = %+v, want cost 0.05, session s1", result)
+	}
+}
+
+func TestClaudeCodeAgenticIsErrorWithZeroExit(t *testing.T) {
+	dir := t.TempDir()
+	binaryPath := filepath.Join(dir, "fake-claude")
+	script := "#!/bin/sh\ncat >/dev/null\n" +
+		`echo '{"type":"result","subtype":"error_during_execution","is_error":true,"result":"boom","session_id":"s2","total_cost_usd":0.01}'` + "\n"
+	if err := os.WriteFile(binaryPath, []byte(script), 0o755); err != nil {
+		t.Fatalf("write fake claude: %v", err)
+	}
+	provider := NewClaudeCodeProvider()
+	provider.binaryPath = binaryPath
+
+	result, err := provider.SendPromptAgenticWithOptions("claude-code", "x", []string{dir}, nil, dir, AgenticOptions{})
+	if err == nil || !strings.Contains(err.Error(), "boom") {
+		t.Fatalf("error = %v, want claude reported error with boom", err)
+	}
+	if result == nil || result.CostUSD != 0.01 || !result.IsError {
+		t.Fatalf("result = %+v", result)
+	}
+}

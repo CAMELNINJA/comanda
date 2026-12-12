@@ -96,17 +96,18 @@ var loopStatusCmd = &cobra.Command{
 
 			// Print table
 			w := tabwriter.NewWriter(os.Stdout, 0, 0, 3, ' ', 0)
-			fmt.Fprintln(w, "LOOP NAME\tSTATUS\tITERATION\tELAPSED\tLAST GATE\tLAST ERROR\tLAST UPDATED")
+			fmt.Fprintln(w, "LOOP NAME\tSTATUS\tITERATION\tELAPSED\tCOST\tLAST GATE\tLAST ERROR\tLAST UPDATED")
 			for _, state := range states {
 				elapsed := state.LastUpdateTime.Sub(state.StartTime)
 				lastUpdate := time.Since(state.LastUpdateTime)
 				gate, lastError := loopGateSummary(state)
-				fmt.Fprintf(w, "%s\t%s\t%d/%d\t%s\t%s\t%s\t%s\n",
+				fmt.Fprintf(w, "%s\t%s\t%d/%d\t%s\t%s\t%s\t%s\t%s\n",
 					state.LoopName,
 					state.Status,
 					state.Iteration,
 					state.MaxIterations,
 					formatDuration(elapsed),
+					formatCost(state.TotalCostUSD),
 					gate,
 					lastError,
 					formatDuration(lastUpdate)+" ago",
@@ -134,6 +135,11 @@ var loopStatusCmd = &cobra.Command{
 
 		if state.WorkflowFile != "" {
 			log.Printf("Workflow file: %s", state.WorkflowFile)
+		}
+
+		log.Printf("Cost: %s", formatCost(state.TotalCostUSD))
+		if state.LastSessionID != "" {
+			log.Printf("Last session (step %s): claude --resume %s", state.LastSessionStep, state.LastSessionID)
 		}
 
 		if state.ExitCondition != "" {
@@ -181,7 +187,10 @@ var loopStatusCmd = &cobra.Command{
 				start = 0
 			}
 			for _, iter := range state.History[start:] {
-				log.Printf("  Iteration %d (%s):", iter.Index, iter.Timestamp.Format("15:04:05"))
+				log.Printf("  Iteration %d (%s, %s):", iter.Index, iter.Timestamp.Format("15:04:05"), formatCost(iter.CostUSD))
+				for _, call := range iter.Calls {
+					log.Printf("    %s", formatAgenticCall(call))
+				}
 				// Truncate output
 				output := strings.TrimSpace(iter.Output)
 				if len(output) > 200 {
@@ -196,6 +205,30 @@ var loopStatusCmd = &cobra.Command{
 }
 
 // loopGateSummary returns a compact health summary for the status table.
+// formatCost renders a dollar amount, or "-" when nothing was recorded.
+func formatCost(usd float64) string {
+	if usd == 0 {
+		return "-"
+	}
+	return fmt.Sprintf("$%.4f", usd)
+}
+
+// formatAgenticCall renders one recorded agentic call for loop status.
+func formatAgenticCall(call processor.AgenticCall) string {
+	line := fmt.Sprintf("%s: %s", call.Step, formatCost(call.CostUSD))
+	if call.IsError {
+		line += " (error"
+		if call.Subtype != "" {
+			line += ": " + call.Subtype
+		}
+		line += ")"
+	}
+	if call.SessionID != "" {
+		line += ", claude --resume " + call.SessionID
+	}
+	return line
+}
+
 func loopGateSummary(state *processor.LoopState) (string, string) {
 	if len(state.QualityGateResults) == 0 {
 		return "-", "-"

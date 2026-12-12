@@ -89,10 +89,25 @@ type AgenticOptions struct {
 	DisallowedTools []string
 }
 
+// AgenticResult is the outcome of one agentic call, with the metadata the
+// provider reports about it.
+type AgenticResult struct {
+	Text              string          // The agent's final answer
+	CostUSD           float64         // Total cost of the call, including retried attempts
+	SessionID         string          // Provider session, e.g. for `claude --resume <id>`
+	IsError           bool            // The provider reported the call as failed
+	Subtype           string          // Provider result subtype, e.g. "success", "error_max_turns"
+	NumTurns          int             // Agent turns used
+	PermissionDenials int             // Tool calls the permission rules blocked
+	StructuredOutput  json.RawMessage // Schema-validated JSON, when requested
+}
+
 // AgenticOptionsProvider is an optional AgenticProvider capability for
-// providers that accept per-call options.
+// providers that accept per-call options and report call metadata. When the
+// provider ran but failed, it returns both a result (with the cost spent so
+// far) and an error.
 type AgenticOptionsProvider interface {
-	SendPromptAgenticWithOptions(modelName string, prompt string, allowedPaths []string, tools []string, workDir string, opts AgenticOptions) (string, error)
+	SendPromptAgenticWithOptions(modelName string, prompt string, allowedPaths []string, tools []string, workDir string, opts AgenticOptions) (*AgenticResult, error)
 }
 
 // DebugFileSetter is an optional AgenticProvider capability for providers that

@@ -155,6 +155,9 @@ func (p *Processor) processAgenticLoopWithFile(loopName string, config *AgenticL
 		loopCtx = p.createNewLoopContext(initialInput)
 	}
 
+	// Only calls made from here on belong to this loop
+	loopCtx.callMark = p.agenticCallCount()
+
 	// Create timeout context (0 = no timeout)
 	var ctx context.Context
 	var cancel context.CancelFunc
@@ -177,7 +180,7 @@ func (p *Processor) processAgenticLoopWithFile(loopName string, config *AgenticL
 				p.debugf("Agentic loop '%s' timed out after %d seconds", loopName, timeoutSeconds)
 				// Save state before timeout exit
 				if config.Stateful {
-					state := loopStateFromContext(loopCtx, config.Name, config, workflowFile, p.variables)
+					state := p.loopState(loopCtx, config, workflowFile)
 					state.Status = "paused"
 					if err := stateManager.SaveState(state); err != nil {
 						p.debugf("Warning: Failed to save state on timeout: %v", err)
@@ -189,6 +192,8 @@ func (p *Processor) processAgenticLoopWithFile(loopName string, config *AgenticL
 		}
 
 		loopCtx.Iteration++
+		p.collectLoopCalls(loopCtx)
+		loopCtx.IterationCalls = nil
 		p.debugf("Agentic loop '%s' iteration %d/%d", loopName, loopCtx.Iteration, maxIterations)
 
 		// Stream log iteration start
@@ -222,7 +227,7 @@ func (p *Processor) processAgenticLoopWithFile(loopName string, config *AgenticL
 			}
 			// Save failed state
 			if config.Stateful {
-				state := loopStateFromContext(loopCtx, config.Name, config, workflowFile, p.variables)
+				state := p.loopState(loopCtx, config, workflowFile)
 				state.Status = "failed"
 				if saveErr := stateManager.SaveState(state); saveErr != nil {
 					p.debugf("Warning: Failed to save failed state: %v", saveErr)
@@ -237,10 +242,13 @@ func (p *Processor) processAgenticLoopWithFile(loopName string, config *AgenticL
 		}
 
 		// Record this iteration
+		p.collectLoopCalls(loopCtx)
 		iteration := LoopIteration{
 			Index:     loopCtx.Iteration,
 			Output:    output,
 			Timestamp: time.Now(),
+			Calls:     loopCtx.IterationCalls,
+			CostUSD:   sumCallCost(loopCtx.IterationCalls),
 		}
 		loopCtx.History = append(loopCtx.History, iteration)
 		loopCtx.PreviousOutput = output
@@ -255,7 +263,7 @@ func (p *Processor) processAgenticLoopWithFile(loopName string, config *AgenticL
 				p.debugf("Quality gate failure: %v", err)
 				// Save failed state
 				if config.Stateful {
-					state := loopStateFromContext(loopCtx, config.Name, config, workflowFile, p.variables)
+					state := p.loopState(loopCtx, config, workflowFile)
 					state.Status = "failed"
 					state.QualityGateResults = gateResults
 					if saveErr := stateManager.SaveState(state); saveErr != nil {
@@ -279,7 +287,7 @@ func (p *Processor) processAgenticLoopWithFile(loopName string, config *AgenticL
 			// loop to continue. Otherwise `loop status` cannot reveal a chronic
 			// gate failure after a successful checkpoint.
 			if config.Stateful {
-				state := loopStateFromContext(loopCtx, config.Name, config, workflowFile, p.variables)
+				state := p.loopState(loopCtx, config, workflowFile)
 				state.Status = "running"
 				state.QualityGateResults = gateResults
 				if saveErr := stateManager.SaveState(state); saveErr != nil {
@@ -290,7 +298,7 @@ func (p *Processor) processAgenticLoopWithFile(loopName string, config *AgenticL
 
 		// Checkpoint save
 		if config.Stateful && checkpointInterval > 0 && loopCtx.Iteration%checkpointInterval == 0 {
-			state := loopStateFromContext(loopCtx, config.Name, config, workflowFile, p.variables)
+			state := p.loopState(loopCtx, config, workflowFile)
 			state.Status = "running"
 			if err := stateManager.SaveState(state); err != nil {
 				p.debugf("Warning: Failed to save checkpoint: %v", err)
@@ -317,7 +325,7 @@ func (p *Processor) processAgenticLoopWithFile(loopName string, config *AgenticL
 
 	// Final state save
 	if config.Stateful {
-		finalState := loopStateFromContext(loopCtx, config.Name, config, workflowFile, p.variables)
+		finalState := p.loopState(loopCtx, config, workflowFile)
 		finalState.Status = "completed"
 		if err := stateManager.SaveState(finalState); err != nil {
 			p.debugf("Warning: Failed to save final state: %v", err)
@@ -343,7 +351,7 @@ func (p *Processor) runPreStepQualityGates(loopCtx *LoopContext, config *Agentic
 	p.debugf("Pre-step quality gate failure: %v", err)
 	if config.Stateful {
 		stateManager := NewLoopStateManager(p.getLoopStateDir())
-		state := loopStateFromContext(loopCtx, config.Name, config, workflowFile, p.variables)
+		state := p.loopState(loopCtx, config, workflowFile)
 		state.Status = "failed"
 		state.QualityGateResults = gateResults
 		if saveErr := stateManager.SaveState(state); saveErr != nil {
@@ -462,8 +470,9 @@ func (p *Processor) executeLoopSteps(loopCtx *LoopContext, loopConfig *AgenticLo
 		}
 
 		stepStart := time.Now()
-		stepConfig := stepToExecute.Config
-		p.setCurrentLoopStep(&stepConfig)
+		current := stepToExecute
+		current.Name = stepKey
+		p.setCurrentLoopStep(&current)
 		result, err := p.processStep(stepToExecute, false, "")
 		p.setCurrentLoopStep(nil)
 
