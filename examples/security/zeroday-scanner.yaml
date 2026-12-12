@@ -15,7 +15,7 @@ parse-deps:
 query-osv:
   input: ./deps.json
   model: NA
-  tool_config:
+  tool:
     allowlist: [curl, jq]
     timeout: 120
   action: NA

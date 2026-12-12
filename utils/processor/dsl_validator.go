@@ -123,6 +123,9 @@ func ValidateWorkflowStructure(yamlContent string) ValidationResult {
 		result.Errors = append(result.Errors, ignoredStepsErrors...)
 	}
 
+	// Reject unknown keys; yaml.v3 would otherwise drop them silently
+	result.Errors = append(result.Errors, ValidateWorkflowKeys(yamlContent)...)
+
 	// Validate step chaining (variables and file dependencies)
 	chainingErrors := validateStepChaining(workflow)
 	result.Errors = append(result.Errors, chainingErrors...)
