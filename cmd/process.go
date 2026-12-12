@@ -635,14 +635,15 @@ func extractModelFromWorkflow(workflowFile string) string {
 	return ""
 }
 
-// checkWorkflowKeys rejects a workflow with unknown keys before it runs.
-// yaml.Unmarshal drops such keys silently, so a misspelled setting would
-// otherwise just not apply.
+// checkWorkflowKeys rejects a workflow before it runs if it has unknown keys
+// (yaml.Unmarshal drops them silently, so a misspelled setting would just not
+// apply) or shell commands that would commit, push or rewrite history.
 func checkWorkflowKeys(file string, content []byte) error {
-	keyErrors := processor.ValidateWorkflowKeys(string(content))
-	if len(keyErrors) == 0 {
+	problems := processor.ValidateWorkflowKeys(string(content))
+	problems = append(problems, processor.ValidateWorkflowCommands(string(content))...)
+	if len(problems) == 0 {
 		return nil
 	}
-	result := processor.ValidationResult{Valid: false, Errors: keyErrors}
-	return fmt.Errorf("workflow %s has unknown keys:\n%s", file, result.ErrorSummary())
+	result := processor.ValidationResult{Valid: false, Errors: problems}
+	return fmt.Errorf("workflow %s is invalid:\n%s", file, result.ErrorSummary())
 }

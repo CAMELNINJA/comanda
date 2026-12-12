@@ -381,6 +381,9 @@ func runGateRepair(ctx context.Context, config QualityGateConfig, workDir string
 	if strings.TrimSpace(config.RepairCommand) == "" {
 		return "", fmt.Errorf("on_fail: repair requires repair_command")
 	}
+	if err := CheckForbiddenCommand(config.RepairCommand); err != nil {
+		return "", err
+	}
 
 	timeout := config.Timeout
 	if timeout <= 0 {
@@ -400,6 +403,9 @@ func runGateRepair(ctx context.Context, config QualityGateConfig, workDir string
 
 // createGate creates a QualityGate from config
 func createGate(config QualityGateConfig) (QualityGate, error) {
+	if err := CheckForbiddenCommand(config.Command); err != nil {
+		return nil, err
+	}
 	switch config.Type {
 	case "syntax":
 		return NewSyntaxGate(config.Name, config.Timeout), nil

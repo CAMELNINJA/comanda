@@ -432,6 +432,7 @@ agentic-loop:
 - ` + "`claude_timeout_seconds`" + `: (int, default: 1800) Per-command timeout for ` + "`claude-code`" + ` loop steps. A loop step can set its own ` + "`claude_timeout_seconds`" + ` to override the loop value. A timed-out command is killed and not retried.
 - ` + "`permission_mode`" + `: (string, default: ` + "`acceptEdits`" + `) How ` + "`claude-code`" + ` loop steps handle permission prompts: ` + "`auto`" + `, ` + "`acceptEdits`" + `, ` + "`dontAsk`" + `, or ` + "`bypassPermissions`" + `. Only ` + "`bypassPermissions`" + ` skips permission checks, so use it only when the user asks for it.
 - ` + "`disallowed_tools`" + `: (list) Claude Code tool rules the agent may never use, such as ` + "`Bash(rm:*)`" + ` or ` + "`WebFetch`" + `.
+- Workflows never commit, push, reset, check out or switch branches, stash, rebase, merge, or call ` + "`gh`" + `/` + "`glab`" + `. Claude Code steps are always denied these tools, and validation rejects such commands in quality gates, repair commands and ` + "`tool:`" + ` inputs/outputs. Leave committing and publishing to the user.
 - ` + "`exit_condition`" + `: (string) How to detect completion:
   - ` + "`llm_decides`" + `: Exits when output ends with "DONE", "COMPLETE", or "FINISHED" (case-insensitive). Works when these words appear at the very end of the output, at the end of any line, or as the entire output.
   - ` + "`pattern_match`" + `: Exits when output matches ` + "`exit_pattern`" + ` regex
@@ -1863,6 +1864,7 @@ agentic-loop:
 - ` + "`claude_timeout_seconds`" + `: (int, default: 1800) Per-command timeout for ` + "`claude-code`" + ` loop steps. A loop step can set its own ` + "`claude_timeout_seconds`" + ` to override the loop value. A timed-out command is killed and not retried.
 - ` + "`permission_mode`" + `: (string, default: ` + "`acceptEdits`" + `) How ` + "`claude-code`" + ` loop steps handle permission prompts: ` + "`auto`" + `, ` + "`acceptEdits`" + `, ` + "`dontAsk`" + `, or ` + "`bypassPermissions`" + `. Only ` + "`bypassPermissions`" + ` skips permission checks, so use it only when the user asks for it.
 - ` + "`disallowed_tools`" + `: (list) Claude Code tool rules the agent may never use, such as ` + "`Bash(rm:*)`" + ` or ` + "`WebFetch`" + `.
+- Workflows never commit, push, reset, check out or switch branches, stash, rebase, merge, or call ` + "`gh`" + `/` + "`glab`" + `. Claude Code steps are always denied these tools, and validation rejects such commands in quality gates, repair commands and ` + "`tool:`" + ` inputs/outputs. Leave committing and publishing to the user.
 - ` + "`exit_condition`" + `: (string) How to detect completion:
   - ` + "`llm_decides`" + `: Exits when output ends with "DONE", "COMPLETE", or "FINISHED" (case-insensitive). Works when these words appear at the very end of the output, at the end of any line, or as the entire output.
   - ` + "`pattern_match`" + `: Exits when output matches ` + "`exit_pattern`" + ` regex

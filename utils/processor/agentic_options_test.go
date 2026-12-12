@@ -51,7 +51,7 @@ func TestAgenticOptionsPermissions(t *testing.T) {
 	if opts.PermissionMode != "dontAsk" {
 		t.Errorf("PermissionMode = %q, want dontAsk", opts.PermissionMode)
 	}
-	if len(opts.DisallowedTools) != 1 || opts.DisallowedTools[0] != "Bash(rm:*)" {
+	if len(opts.DisallowedTools) == 0 || opts.DisallowedTools[0] != "Bash(rm:*)" {
 		t.Errorf("DisallowedTools = %v", opts.DisallowedTools)
 	}
 }

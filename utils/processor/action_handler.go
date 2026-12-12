@@ -374,6 +374,8 @@ func (p *Processor) agenticOptions(loop *AgenticLoopConfig, step *StepConfig) mo
 		opts.PermissionMode = loop.PermissionMode
 		opts.DisallowedTools = append(opts.DisallowedTools, loop.DisallowedTools...)
 	}
+	// History and remote operations stay with the person running comanda.
+	opts.DisallowedTools = append(opts.DisallowedTools, DeniedGitTools...)
 	if step != nil && step.ClaudeTimeoutSeconds > 0 {
 		timeoutSeconds = step.ClaudeTimeoutSeconds
 	}
