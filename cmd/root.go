@@ -227,86 +227,26 @@ overridden with --model.`,
 		}
 		provider.SetVerbose(verbose)
 
-		// Generate workflow with validation and retry
-		var yamlContent string
-		var invalidModels []string
-		var structureErrors string
-		maxAttempts := 3 // Increased to allow for both model and structure fixes
-
 		// Detect available codebase indexes in .comanda/
 		availableIndexes := detectAvailableIndexes()
 		if verbose && len(availableIndexes) > 0 {
 			log.Printf("[DEBUG] Found %d codebase index(es): %v\n", len(availableIndexes), availableIndexes)
 		}
 
-		// Create spinner for visual feedback during generation
-		spinner := processor.NewSpinner()
-		if verbose {
-			// Disable spinner in verbose mode to avoid interfering with debug output
-			spinner.Disable()
-		}
-
-		for attempt := 1; attempt <= maxAttempts; attempt++ {
-			// Build the prompt with any previous validation errors and available indexes
-			prompt := buildGeneratePrompt(dslGuide, userPrompt, invalidModels, structureErrors, availableIndexes)
-
-			// Start spinner for LLM generation
-			spinnerMsg := "Generating workflow"
-			if attempt > 1 {
-				spinnerMsg = fmt.Sprintf("Regenerating workflow (attempt %d/%d)", attempt, maxAttempts)
-			}
-			spinner.Start(spinnerMsg)
-
-			// Call the LLM
-			generatedResponse, err := provider.SendPrompt(resolvedGenerationModel, prompt)
-			spinner.Stop()
-			if err != nil {
-				return fmt.Errorf("LLM execution failed for model '%s': %w", modelForGeneration, err)
-			}
-
-			// Extract YAML content from the response
-			yamlContent = extractYAMLContent(generatedResponse)
-
-			// Reset validation state for this attempt
-			invalidModels = nil
-			structureErrors = ""
-
-			// Validate model names in the generated workflow
-			invalidModels = processor.ValidateWorkflowModels(yamlContent, availableModels)
-
-			// Validate DSL structure
-			validationResult := processor.ValidateWorkflowStructure(yamlContent)
-			if !validationResult.Valid {
-				structureErrors = validationResult.ErrorSummary()
-			}
-
-			// Check if all validations passed
-			if len(invalidModels) == 0 && structureErrors == "" {
-				if verbose {
-					log.Printf("Workflow passed all validations on attempt %d\n", attempt)
-				}
-				break
-			}
-
-			if attempt < maxAttempts {
-				if len(invalidModels) > 0 {
-					log.Printf("Retrying generation due to invalid model(s): %v\n", invalidModels)
-				}
-				if structureErrors != "" {
-					log.Printf("Retrying generation due to DSL structure errors\n")
-					if verbose {
-						log.Printf("Structure errors:\n%s\n", structureErrors)
-					}
-				}
-			} else {
-				// Final attempt - warn but continue
-				if len(invalidModels) > 0 {
-					log.Printf("Warning: Generated workflow contains invalid model(s): %v. These may fail at runtime.\n", invalidModels)
-				}
-				if structureErrors != "" {
-					log.Printf("Warning: Generated workflow has DSL structure errors:\n%s\n", structureErrors)
-				}
-			}
+		// Generate with validation and retry. An invalid result is never saved.
+		yamlContent, err := generateValidatedWorkflow(workflowGenerationRequest{
+			Provider:        provider,
+			Model:           resolvedGenerationModel,
+			DisplayModel:    modelForGeneration,
+			AvailableModels: availableModels,
+			Verb:            "Generating workflow",
+			Verbose:         verbose,
+			BuildPrompt: func(invalidModels []string, structureErrors string) string {
+				return buildGeneratePrompt(dslGuide, userPrompt, invalidModels, structureErrors, availableIndexes)
+			},
+		})
+		if err != nil {
+			return err
 		}
 
 		// Expand ~ paths in the generated YAML before saving
@@ -440,74 +380,25 @@ overridden with --model.`,
 		}
 		provider.SetVerbose(verbose)
 
-		// Improve workflow with validation and retry
-		var yamlContent string
-		var invalidModels []string
-		var structureErrors string
-		maxAttempts := 3
-
 		availableIndexes := detectAvailableIndexes()
 		if verbose && len(availableIndexes) > 0 {
 			log.Printf("[DEBUG] Found %d codebase index(es): %v\n", len(availableIndexes), availableIndexes)
 		}
 
-		spinner := processor.NewSpinner()
-		if verbose {
-			spinner.Disable()
-		}
-
-		for attempt := 1; attempt <= maxAttempts; attempt++ {
-			prompt := buildImprovePrompt(dslGuide, string(existingContent), userFeedback, invalidModels, structureErrors, availableIndexes)
-
-			spinnerMsg := "Improving workflow"
-			if attempt > 1 {
-				spinnerMsg = fmt.Sprintf("Re-improving workflow (attempt %d/%d)", attempt, maxAttempts)
-			}
-			spinner.Start(spinnerMsg)
-
-			generatedResponse, err := provider.SendPrompt(resolvedGenerationModel, prompt)
-			spinner.Stop()
-			if err != nil {
-				return fmt.Errorf("LLM execution failed for model '%s': %w", modelForGeneration, err)
-			}
-
-			yamlContent = extractYAMLContent(generatedResponse)
-
-			invalidModels = nil
-			structureErrors = ""
-
-			invalidModels = processor.ValidateWorkflowModels(yamlContent, availableModels)
-
-			validationResult := processor.ValidateWorkflowStructure(yamlContent)
-			if !validationResult.Valid {
-				structureErrors = validationResult.ErrorSummary()
-			}
-
-			if len(invalidModels) == 0 && structureErrors == "" {
-				if verbose {
-					log.Printf("Workflow passed all validations on attempt %d\n", attempt)
-				}
-				break
-			}
-
-			if attempt < maxAttempts {
-				if len(invalidModels) > 0 {
-					log.Printf("Retrying improvement due to invalid model(s): %v\n", invalidModels)
-				}
-				if structureErrors != "" {
-					log.Printf("Retrying improvement due to DSL structure errors\n")
-					if verbose {
-						log.Printf("Structure errors:\n%s\n", structureErrors)
-					}
-				}
-			} else {
-				if len(invalidModels) > 0 {
-					log.Printf("Warning: Improved workflow contains invalid model(s): %v. These may fail at runtime.\n", invalidModels)
-				}
-				if structureErrors != "" {
-					log.Printf("Warning: Improved workflow has DSL structure errors:\n%s\n", structureErrors)
-				}
-			}
+		// Improve with validation and retry. An invalid result is never saved.
+		yamlContent, err := generateValidatedWorkflow(workflowGenerationRequest{
+			Provider:        provider,
+			Model:           resolvedGenerationModel,
+			DisplayModel:    modelForGeneration,
+			AvailableModels: availableModels,
+			Verb:            "Improving workflow",
+			Verbose:         verbose,
+			BuildPrompt: func(invalidModels []string, structureErrors string) string {
+				return buildImprovePrompt(dslGuide, string(existingContent), userFeedback, invalidModels, structureErrors, availableIndexes)
+			},
+		})
+		if err != nil {
+			return err
 		}
 
 		yamlContent = expandPathsInYAML(yamlContent)
