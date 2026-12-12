@@ -59,6 +59,8 @@ type Processor struct {
 	currentAgenticConfig *AgenticLoopConfig // Current agentic loop config (set during agentic loop execution)
 	currentLoopStep      *Step              // Step currently executing inside an agentic loop (nil outside loops)
 	agenticCalls         []AgenticCall      // Agentic provider calls made so far (cost, sessions)
+	budgetScopes         []budgetScope      // Loop budgets currently in force (innermost last)
+	budgetOverride       *float64           // --budget: replaces every budget.max_usd for this run
 	streamLog            *StreamLogger      // Stream logger for real-time monitoring of long operations
 	streamLogPath        string             // Path to stream log file (for passing to sub-processes)
 	worktreeHandler      *WorktreeHandler   // Handler for Git worktrees (parallel Claude Code execution)
@@ -206,6 +208,12 @@ func (c *DSLConfig) UnmarshalYAML(node *yaml.Node) error {
 				return fmt.Errorf("failed to decode loops: %w", err)
 			}
 			c.Loops = loops
+		case "budget":
+			var budget BudgetConfig
+			if err := valueNode.Decode(&budget); err != nil {
+				return fmt.Errorf("failed to decode budget: %w", err)
+			}
+			c.Budget = &budget
 		case "execute_loops":
 			// Parse simple execution order
 			var executeLoops []string

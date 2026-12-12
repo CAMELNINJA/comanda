@@ -59,7 +59,11 @@ var loopResumeCmd = &cobra.Command{
 		// For now, we just show the state information
 		log.Printf("\nTo resume this loop, you need to re-run the workflow file that created it:")
 		if state.WorkflowFile != "" {
-			log.Printf("  comanda process %s", state.WorkflowFile)
+			if state.Status == processor.LoopStatusBudgetExhausted {
+				log.Printf("  comanda process %s --budget <USD above %.4f>", state.WorkflowFile, state.TotalCostUSD)
+			} else {
+				log.Printf("  comanda process %s", state.WorkflowFile)
+			}
 		} else {
 			log.Printf("  (workflow file not recorded in state)")
 		}

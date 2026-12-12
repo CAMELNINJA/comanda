@@ -351,8 +351,22 @@ func (p *Processor) sendAgenticPrompt(provider models.Provider, agentic models.A
 			stepConfig = &step.Config
 		}
 		opts := p.agenticOptions(config, stepConfig)
+		remaining, limited, scope := p.remainingBudget()
+		if limited {
+			if remaining < minBudgetUSD {
+				return "", p.budgetExhaustedError(scope)
+			}
+			opts.MaxBudgetUSD = remaining
+		}
 		result, err := withOptions.SendPromptAgenticWithOptions(modelName, prompt, config.AllowedPaths, config.Tools, workDir, opts)
 		p.recordAgenticCall(stepName, modelName, result)
+		if limited {
+			// Stop on overrun even if the provider let the call finish: the
+			// budget is a ceiling, not a hint.
+			if after, _, scope := p.remainingBudget(); after <= 0 || (result != nil && result.Subtype == models.ClaudeBudgetExceededSubtype) {
+				return "", p.budgetExhaustedError(scope)
+			}
+		}
 		if err != nil {
 			return "", err
 		}

@@ -32,6 +32,9 @@ var streamLogFile string
 // Live TUI dashboard mode
 var processLive bool
 
+// processBudget is the --budget flag: a USD cap replacing budget.max_usd
+var processBudget float64
+
 var processCmd = &cobra.Command{
 	Use:   "process <workflow.yaml> [additional workflows...]",
 	Short: "Execute one or more workflow files",
@@ -145,6 +148,7 @@ Input can be provided via:
 			cliVars := parseVarsFlags(varsFlags, stdinData)
 
 			proc := processor.NewProcessor(&dslConfig, envConfig, serverConfig, verbose, effectiveRuntimeDir, cliVars)
+			proc.SetBudgetOverride(processBudget)
 			proc.SetWorkflowFile(file)
 
 			// Set up stream logging if requested
@@ -289,6 +293,7 @@ func init() {
 	processCmd.Flags().StringArrayVar(&varsFlags, "vars", []string{}, "Variable substitution in format key=value (can be repeated, use STDIN as value to map stdin)")
 
 	// Add stream log flag for real-time monitoring of long-running operations
+	processCmd.Flags().Float64Var(&processBudget, "budget", 0, "Spending cap in USD for agentic calls; replaces every budget.max_usd (use it to resume a loop stopped by its budget)")
 	processCmd.Flags().StringVar(&streamLogFile, "stream-log", "", "Write real-time progress to file (use with tail -f for monitoring)")
 
 	// Add live TUI dashboard mode
@@ -459,6 +464,7 @@ func runWorkflowWithStreamLog(workflowFile, streamLogPath string, disableSpinner
 	effectiveRuntimeDir := resolveProcessRuntimeDir(runtimeDir)
 
 	proc := processor.NewProcessor(&dslConfig, envConfig, serverConfig, verbose, effectiveRuntimeDir, cliVars)
+	proc.SetBudgetOverride(processBudget)
 	proc.SetWorkflowFile(workflowFile)
 
 	// Disable spinner and progress display if requested (TUI mode handles progress display)

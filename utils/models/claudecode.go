@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -493,6 +495,10 @@ func (c *ClaudeCodeProvider) buildArgsAgentic(modelName string, allowedPaths []s
 		args = append(args, "--model", model)
 	}
 
+	if opts.MaxBudgetUSD > 0 {
+		args = append(args, "--max-budget-usd", formatBudgetUSD(opts.MaxBudgetUSD))
+	}
+
 	// --disallowedTools is variadic, so it must come last: every following
 	// argument would be read as another tool rule. The prompt goes on stdin.
 	// Deny rules apply in every permission mode, including bypassPermissions.
@@ -502,6 +508,16 @@ func (c *ClaudeCodeProvider) buildArgsAgentic(modelName string, allowedPaths []s
 	}
 
 	return args
+}
+
+// ClaudeBudgetExceededSubtype is the result subtype Claude Code reports when
+// --max-budget-usd stopped the call.
+const ClaudeBudgetExceededSubtype = "error_max_budget_usd"
+
+// formatBudgetUSD renders a --max-budget-usd value, rounded down to 1/100
+// of a cent so the cap never exceeds what remains.
+func formatBudgetUSD(usd float64) string {
+	return strconv.FormatFloat(math.Floor(usd*10000)/10000, 'f', -1, 64)
 }
 
 // executeCommand runs the claude binary and returns its stdout, or an error

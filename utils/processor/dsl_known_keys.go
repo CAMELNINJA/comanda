@@ -201,6 +201,8 @@ func ValidateWorkflowKeys(yamlContent string) []ValidationError {
 			errs = append(errs, checkValueKeys(name, workflow[name], reflect.TypeOf(map[string]*WorkflowNode{}))...)
 		case "worktrees":
 			errs = append(errs, checkValueKeys(name, workflow[name], reflect.TypeOf(WorktreeConfig{}))...)
+		case "budget":
+			errs = append(errs, checkValueKeys(name, workflow[name], reflect.TypeOf(BudgetConfig{}))...)
 		}
 	}
 	walkWorkflow(workflow,
@@ -235,7 +237,7 @@ func walkWorkflow(workflow map[string]interface{}, visitStep, visitLoop func(pat
 	for _, name := range sortedKeys(workflow) {
 		value := workflow[name]
 		switch name {
-		case "execute_loops", "parallel", "workflow", "worktrees":
+		case "execute_loops", "parallel", "workflow", "worktrees", "budget":
 			continue
 		case "loops":
 			loops, ok := value.(map[string]interface{})
