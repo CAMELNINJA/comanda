@@ -2,7 +2,9 @@ package models
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -16,6 +18,19 @@ import (
 	"github.com/kris-hansen/comanda/utils/fileutil"
 	"github.com/kris-hansen/comanda/utils/retry"
 )
+
+// DefaultClaudeCodeTimeout bounds one claude CLI invocation when the caller
+// does not configure a timeout.
+const DefaultClaudeCodeTimeout = 30 * time.Minute
+
+// claudeCodeWaitDelay is how long Wait keeps waiting for inherited output
+// pipes after the claude process has been killed. A variable so tests can
+// shorten it.
+var claudeCodeWaitDelay = 10 * time.Second
+
+// ErrClaudeCodeTimeout reports that a claude CLI invocation was killed at its
+// deadline. Such errors are not retried.
+var ErrClaudeCodeTimeout = errors.New("claude command timed out")
 
 // claudeCodeJSONEnvelope mirrors the shape returned by `claude --output-format json`.
 // Only the fields we actually consume are declared.
@@ -57,9 +72,10 @@ type ClaudeCodeProvider struct {
 
 // ClaudeCodeProvider implements the agentic provider capabilities.
 var (
-	_ AgenticProvider = (*ClaudeCodeProvider)(nil)
-	_ DebugFileSetter = (*ClaudeCodeProvider)(nil)
-	_ WorktreeSetter  = (*ClaudeCodeProvider)(nil)
+	_ AgenticProvider        = (*ClaudeCodeProvider)(nil)
+	_ AgenticOptionsProvider = (*ClaudeCodeProvider)(nil)
+	_ DebugFileSetter        = (*ClaudeCodeProvider)(nil)
+	_ WorktreeSetter         = (*ClaudeCodeProvider)(nil)
 )
 
 // NewClaudeCodeProvider creates a new Claude Code provider instance
@@ -164,9 +180,9 @@ func (c *ClaudeCodeProvider) SendPrompt(modelName string, prompt string) (string
 	// Use retry mechanism for execution
 	result, err := retry.WithRetry(
 		func() (interface{}, error) {
-			return c.executeCommand(args, prompt, "")
+			return c.executeCommand(args, prompt, "", 0)
 		},
-		retry.IsTransient,
+		isRetryableClaudeError,
 		retry.DefaultRetryConfig,
 	)
 
@@ -208,9 +224,9 @@ func (c *ClaudeCodeProvider) SendPromptWithFile(modelName string, prompt string,
 
 	result, err := retry.WithRetry(
 		func() (interface{}, error) {
-			return c.executeCommand(args, combinedPrompt, filepath.Dir(file.Path))
+			return c.executeCommand(args, combinedPrompt, filepath.Dir(file.Path), 0)
 		},
-		retry.IsTransient,
+		isRetryableClaudeError,
 		retry.DefaultRetryConfig,
 	)
 
@@ -225,6 +241,11 @@ func (c *ClaudeCodeProvider) SendPromptWithFile(modelName string, prompt string,
 
 // SendPromptAgentic sends a prompt with full tool access for agentic mode
 func (c *ClaudeCodeProvider) SendPromptAgentic(modelName string, prompt string, allowedPaths []string, tools []string, workDir string) (string, error) {
+	return c.SendPromptAgenticWithOptions(modelName, prompt, allowedPaths, tools, workDir, AgenticOptions{})
+}
+
+// SendPromptAgenticWithOptions is SendPromptAgentic with per-call options.
+func (c *ClaudeCodeProvider) SendPromptAgenticWithOptions(modelName string, prompt string, allowedPaths []string, tools []string, workDir string, opts AgenticOptions) (string, error) {
 	c.debugf("Preparing to send agentic prompt via Claude Code")
 	c.debugf("Prompt length: %d characters, allowed paths: %v, tools: %v", len(prompt), allowedPaths, tools)
 
@@ -264,9 +285,9 @@ func (c *ClaudeCodeProvider) SendPromptAgentic(modelName string, prompt string, 
 	// Use retry mechanism for execution
 	result, err := retry.WithRetry(
 		func() (interface{}, error) {
-			return c.executeCommand(args, prompt, workDir)
+			return c.executeCommand(args, prompt, workDir, opts.Timeout)
 		},
-		retry.IsTransient,
+		isRetryableClaudeError,
 		retry.DefaultRetryConfig,
 	)
 
@@ -391,9 +412,19 @@ func (c *ClaudeCodeProvider) buildArgsAgentic(modelName string, allowedPaths []s
 	return args
 }
 
-// executeCommand runs the claude binary and captures output
-func (c *ClaudeCodeProvider) executeCommand(args []string, prompt string, workDir string) (string, error) {
-	cmd := exec.Command(c.binaryPath, args...)
+// executeCommand runs the claude binary and captures output. A single deadline
+// covers the whole invocation; timeout <= 0 selects DefaultClaudeCodeTimeout.
+func (c *ClaudeCodeProvider) executeCommand(args []string, prompt string, workDir string, timeout time.Duration) (string, error) {
+	if timeout <= 0 {
+		timeout = DefaultClaudeCodeTimeout
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, c.binaryPath, args...)
+	// Claude starts tool subprocesses that can inherit stdout/stderr. Without a
+	// WaitDelay, Wait blocks on those pipes after the parent is killed.
+	cmd.WaitDelay = claudeCodeWaitDelay
 	// `claude --print` accepts piped input. Keeping prompts off argv avoids the
 	// OS command-line size cap for large file inputs and loop state.
 	cmd.Stdin = strings.NewReader(prompt)
@@ -406,45 +437,49 @@ func (c *ClaudeCodeProvider) executeCommand(args []string, prompt string, workDi
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
-	c.debugf("Starting claude command in %s", workDir)
+	c.debugf("Starting claude command in %s (timeout %v)", workDir, timeout)
 	startTime := time.Now()
 
-	// Set a generous timeout for agentic tasks
-	done := make(chan error, 1)
+	// Progress logging only; the deadline is owned by ctx.
+	done := make(chan struct{})
+	defer close(done)
 	go func() {
-		done <- cmd.Run()
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ticker.C:
+				c.debugf("Claude still running... %v elapsed", time.Since(startTime).Round(time.Second))
+			}
+		}
 	}()
 
-	// Progress ticker - log every 30 seconds
-	ticker := time.NewTicker(30 * time.Second)
-	defer ticker.Stop()
-
-	// 30 minute timeout for complex tasks (increased from 10)
-	timeout := 30 * time.Minute
-	for {
-		select {
-		case err := <-done:
-			elapsed := time.Since(startTime).Round(time.Second)
-			if err != nil {
-				stderrStr := stderr.String()
-				stdoutStr := stdout.String()
-				c.debugf("Command failed after %v: %v, stdout: %s, stderr: %s", elapsed, err, stdoutStr, stderrStr)
-				return "", formatClaudeCommandError(err, stdoutStr, stderrStr)
-			}
-			c.debugf("Command completed successfully in %v", elapsed)
-			return stdout.String(), nil
-		case <-ticker.C:
-			elapsed := time.Since(startTime).Round(time.Second)
-			stdoutLen := stdout.Len()
-			stderrLen := stderr.Len()
-			c.debugf("Claude still running... %v elapsed (stdout: %d bytes, stderr: %d bytes)", elapsed, stdoutLen, stderrLen)
-		case <-time.After(timeout):
-			if cmd.Process != nil {
-				_ = cmd.Process.Kill()
-			}
-			return "", fmt.Errorf("claude command timed out after %v", timeout)
-		}
+	err := cmd.Run()
+	elapsed := time.Since(startTime).Round(time.Second)
+	if ctx.Err() == context.DeadlineExceeded {
+		c.debugf("Command killed after %v: deadline exceeded", elapsed)
+		return "", fmt.Errorf("%w after %v", ErrClaudeCodeTimeout, timeout)
 	}
+	if err != nil {
+		stderrStr := stderr.String()
+		stdoutStr := stdout.String()
+		c.debugf("Command failed after %v: %v, stdout: %s, stderr: %s", elapsed, err, stdoutStr, stderrStr)
+		return "", formatClaudeCommandError(err, stdoutStr, stderrStr)
+	}
+	c.debugf("Command completed successfully in %v", elapsed)
+	return stdout.String(), nil
+}
+
+// isRetryableClaudeError retries transient failures but never a deadline we
+// imposed ourselves: repeating a call that already used its whole budget
+// would multiply the wall-clock limit by the retry count.
+func isRetryableClaudeError(err error) bool {
+	if errors.Is(err, ErrClaudeCodeTimeout) {
+		return false
+	}
+	return retry.IsTransient(err)
 }
 
 // formatClaudeCommandError preserves Claude Code's structured result payload.

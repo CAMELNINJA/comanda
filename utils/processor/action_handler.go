@@ -3,6 +3,7 @@ package processor
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/kris-hansen/comanda/utils/fileutil"
 	"github.com/kris-hansen/comanda/utils/input"
@@ -99,37 +100,7 @@ func (p *Processor) processActions(modelNames []string, actions []string) (*Acti
 				if agentic, ok := configuredProvider.(models.AgenticProvider); ok {
 					p.debugf("Using agentic mode with %s (paths: %v, tools: %v)",
 						configuredProvider.Name(), agenticConfig.AllowedPaths, agenticConfig.Tools)
-					// Pass stream log path to the provider for debug visibility
-					streamLogPath := p.GetStreamLogPath()
-					p.debugf("Stream log path: %q", streamLogPath)
-					var debugWatcher *DebugWatcher
-					if streamLogPath != "" {
-						if df, ok := configuredProvider.(models.DebugFileSetter); ok {
-							debugPath := streamLogPath + ".claude-debug"
-							p.debugf("Setting provider debug file: %s", debugPath)
-							df.SetDebugFile(debugPath)
-							// Start watching the debug file for context usage
-							if p.streamLog != nil {
-								debugWatcher = NewDebugWatcher(debugPath, p.streamLog)
-								debugWatcher.Start()
-							}
-						}
-					}
-					// Set native worktree if provider supports it and step uses a worktree
-					worktreeName := p.getCurrentStepWorktree()
-					if worktreeName != "" && p.providerSupportsWorktrees(configuredProvider.Name()) {
-						if ws, ok := configuredProvider.(models.WorktreeSetter); ok {
-							p.debugf("Using native worktree support: %s", worktreeName)
-							ws.SetWorktree(worktreeName)
-							defer ws.ClearWorktree()
-						}
-					}
-					result, err := agentic.SendPromptAgentic(modelName, action,
-						agenticConfig.AllowedPaths, agenticConfig.Tools, p.getEffectiveWorkDir())
-					// Stop the debug watcher
-					if debugWatcher != nil {
-						debugWatcher.Stop()
-					}
+					result, err := p.sendAgenticPrompt(configuredProvider, agentic, modelName, action, agenticConfig)
 					if err != nil {
 						return nil, err
 					}
@@ -212,34 +183,7 @@ func (p *Processor) processActions(modelNames []string, actions []string) (*Acti
 						combinedPrompt := fmt.Sprintf("File: %s\n\n```\n%s\n```\n\nTask: %s",
 							fileInputs[0].Path, string(fileContent), action)
 
-						// Pass stream log path to the provider for debug visibility
-						streamLogPath := p.GetStreamLogPath()
-						var debugWatcher *DebugWatcher
-						if streamLogPath != "" {
-							if df, ok := configuredProvider.(models.DebugFileSetter); ok {
-								debugPath := streamLogPath + ".claude-debug"
-								p.debugf("Setting provider debug file: %s", debugPath)
-								df.SetDebugFile(debugPath)
-								if p.streamLog != nil {
-									debugWatcher = NewDebugWatcher(debugPath, p.streamLog)
-									debugWatcher.Start()
-								}
-							}
-						}
-						// Set native worktree if provider supports it
-						worktreeName := p.getCurrentStepWorktree()
-						if worktreeName != "" && p.providerSupportsWorktrees(configuredProvider.Name()) {
-							if ws, ok := configuredProvider.(models.WorktreeSetter); ok {
-								p.debugf("Using native worktree support: %s", worktreeName)
-								ws.SetWorktree(worktreeName)
-								defer ws.ClearWorktree()
-							}
-						}
-						result, err := agentic.SendPromptAgentic(resolvedModelName, combinedPrompt,
-							agenticConfig.AllowedPaths, agenticConfig.Tools, p.getEffectiveWorkDir())
-						if debugWatcher != nil {
-							debugWatcher.Stop()
-						}
+						result, err := p.sendAgenticPrompt(configuredProvider, agentic, resolvedModelName, combinedPrompt, agenticConfig)
 						if err != nil {
 							return nil, err
 						}
@@ -345,37 +289,7 @@ func (p *Processor) processActions(modelNames []string, actions []string) (*Acti
 			if isAgenticMode {
 				if agentic, ok := configuredProvider.(models.AgenticProvider); ok {
 					p.debugf("Using agentic mode with %s for non-file inputs", configuredProvider.Name())
-					// Pass stream log path to the provider for debug visibility
-					streamLogPath := p.GetStreamLogPath()
-					p.debugf("Stream log path (non-file): %q", streamLogPath)
-					var debugWatcher *DebugWatcher
-					if streamLogPath != "" {
-						if df, ok := configuredProvider.(models.DebugFileSetter); ok {
-							debugPath := streamLogPath + ".claude-debug"
-							p.debugf("Setting provider debug file: %s", debugPath)
-							df.SetDebugFile(debugPath)
-							// Start watching the debug file for context usage
-							if p.streamLog != nil {
-								debugWatcher = NewDebugWatcher(debugPath, p.streamLog)
-								debugWatcher.Start()
-							}
-						}
-					}
-					// Set native worktree if provider supports it and step uses a worktree
-					worktreeName := p.getCurrentStepWorktree()
-					if worktreeName != "" && p.providerSupportsWorktrees(configuredProvider.Name()) {
-						if ws, ok := configuredProvider.(models.WorktreeSetter); ok {
-							p.debugf("Using native worktree support: %s", worktreeName)
-							ws.SetWorktree(worktreeName)
-							defer ws.ClearWorktree()
-						}
-					}
-					result, err := agentic.SendPromptAgentic(resolvedModelName, combinedPrompt,
-						agenticConfig.AllowedPaths, agenticConfig.Tools, p.getEffectiveWorkDir())
-					// Stop the debug watcher
-					if debugWatcher != nil {
-						debugWatcher.Stop()
-					}
+					result, err := p.sendAgenticPrompt(configuredProvider, agentic, resolvedModelName, combinedPrompt, agenticConfig)
 					if err != nil {
 						return nil, err
 					}
@@ -398,6 +312,58 @@ func (p *Processor) processActions(modelNames []string, actions []string) (*Acti
 	}
 
 	return nil, fmt.Errorf("no actions processed")
+}
+
+// sendAgenticPrompt runs one prompt through an agentic provider with the
+// current loop's settings: provider debug streaming, native worktrees, and
+// per-call options such as the command timeout.
+func (p *Processor) sendAgenticPrompt(provider models.Provider, agentic models.AgenticProvider, modelName, prompt string, config *AgenticLoopConfig) (string, error) {
+	if streamLogPath := p.GetStreamLogPath(); streamLogPath != "" {
+		if df, ok := provider.(models.DebugFileSetter); ok {
+			debugPath := streamLogPath + ".claude-debug"
+			p.debugf("Setting provider debug file: %s", debugPath)
+			df.SetDebugFile(debugPath)
+			// Watch the debug file for context usage
+			if p.streamLog != nil {
+				debugWatcher := NewDebugWatcher(debugPath, p.streamLog)
+				debugWatcher.Start()
+				defer debugWatcher.Stop()
+			}
+		}
+	}
+
+	// Use native worktree support if the provider has it and the step uses a worktree
+	if worktreeName := p.getCurrentStepWorktree(); worktreeName != "" && p.providerSupportsWorktrees(provider.Name()) {
+		if ws, ok := provider.(models.WorktreeSetter); ok {
+			p.debugf("Using native worktree support: %s", worktreeName)
+			ws.SetWorktree(worktreeName)
+			defer ws.ClearWorktree()
+		}
+	}
+
+	workDir := p.getEffectiveWorkDir()
+	if withOptions, ok := provider.(models.AgenticOptionsProvider); ok {
+		opts := p.agenticOptions(config, p.getCurrentLoopStep())
+		return withOptions.SendPromptAgenticWithOptions(modelName, prompt, config.AllowedPaths, config.Tools, workDir, opts)
+	}
+	return agentic.SendPromptAgentic(modelName, prompt, config.AllowedPaths, config.Tools, workDir)
+}
+
+// agenticOptions resolves per-call provider options; step settings override
+// loop settings.
+func (p *Processor) agenticOptions(loop *AgenticLoopConfig, step *StepConfig) models.AgenticOptions {
+	var opts models.AgenticOptions
+	timeoutSeconds := 0
+	if loop != nil {
+		timeoutSeconds = loop.ClaudeTimeoutSeconds
+	}
+	if step != nil && step.ClaudeTimeoutSeconds > 0 {
+		timeoutSeconds = step.ClaudeTimeoutSeconds
+	}
+	if timeoutSeconds > 0 {
+		opts.Timeout = time.Duration(timeoutSeconds) * time.Second
+	}
+	return opts
 }
 
 // sendPromptWithAgenticTimeout applies an agentic loop's Codex-specific

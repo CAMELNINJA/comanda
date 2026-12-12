@@ -1,11 +1,13 @@
 package models
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestExtractClaudeCodeResult(t *testing.T) {
@@ -333,12 +335,70 @@ func TestClaudeCodeExecuteCommandSendsLargePromptOnStdin(t *testing.T) {
 	provider.binaryPath = binaryPath
 	prompt := strings.Repeat("x", 300_000)
 
-	got, err := provider.executeCommand([]string{"-p"}, prompt, "")
+	got, err := provider.executeCommand([]string{"-p"}, prompt, "", 0)
 	if err != nil {
 		t.Fatalf("executeCommand() error: %v", err)
 	}
 	if got != prompt {
 		t.Fatalf("executeCommand() returned %d bytes, want %d", len(got), len(prompt))
+	}
+}
+
+func TestClaudeCodeExecuteCommandTimeout(t *testing.T) {
+	// The fake claude forks a child that keeps the output pipes open, as real
+	// claude does with tool subprocesses. Killing only the parent must not let
+	// Wait block on those pipes.
+	dir := t.TempDir()
+	binaryPath := filepath.Join(dir, "fake-claude")
+	if err := os.WriteFile(binaryPath, []byte("#!/bin/sh\nsleep 120\n"), 0o755); err != nil {
+		t.Fatalf("write fake claude: %v", err)
+	}
+
+	oldDelay := claudeCodeWaitDelay
+	claudeCodeWaitDelay = 500 * time.Millisecond
+	t.Cleanup(func() { claudeCodeWaitDelay = oldDelay })
+
+	provider := NewClaudeCodeProvider()
+	provider.binaryPath = binaryPath
+
+	start := time.Now()
+	_, err := provider.executeCommand([]string{"-p"}, "prompt", "", time.Second)
+	elapsed := time.Since(start)
+
+	if !errors.Is(err, ErrClaudeCodeTimeout) {
+		t.Fatalf("executeCommand() error = %v, want ErrClaudeCodeTimeout", err)
+	}
+	if elapsed > 10*time.Second {
+		t.Fatalf("executeCommand() returned after %v, want about 1s", elapsed)
+	}
+	if isRetryableClaudeError(err) {
+		t.Fatalf("timeout error must not be retried: %v", err)
+	}
+}
+
+func TestClaudeCodeAgenticTimeoutIsNotRetried(t *testing.T) {
+	dir := t.TempDir()
+	counter := filepath.Join(dir, "calls")
+	binaryPath := filepath.Join(dir, "fake-claude")
+	script := "#!/bin/sh\necho x >> '" + counter + "'\nexec sleep 120\n"
+	if err := os.WriteFile(binaryPath, []byte(script), 0o755); err != nil {
+		t.Fatalf("write fake claude: %v", err)
+	}
+
+	provider := NewClaudeCodeProvider()
+	provider.binaryPath = binaryPath
+
+	_, err := provider.SendPromptAgenticWithOptions("claude-code", "prompt", []string{dir}, nil, dir,
+		AgenticOptions{Timeout: time.Second})
+	if !errors.Is(err, ErrClaudeCodeTimeout) {
+		t.Fatalf("SendPromptAgenticWithOptions() error = %v, want ErrClaudeCodeTimeout", err)
+	}
+	data, readErr := os.ReadFile(counter)
+	if readErr != nil {
+		t.Fatalf("read call counter: %v", readErr)
+	}
+	if calls := strings.Count(string(data), "x"); calls != 1 {
+		t.Fatalf("claude invoked %d times, want 1 (timeouts must not be retried)", calls)
 	}
 }
 
