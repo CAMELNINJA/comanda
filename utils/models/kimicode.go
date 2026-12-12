@@ -298,7 +298,8 @@ func (k *KimiCodeProvider) SendPromptWithFile(modelName string, prompt string, f
 // (verified on 0.27.0: "Cannot combine --prompt with --yolo") and instead
 // auto-approves routine actions (file writes, shell commands) by default, so
 // no permission flags are passed — the effective posture matches claude-code's
-// --dangerously-skip-permissions, which comanda always uses in agentic mode.
+// permission_mode: bypassPermissions. permission_mode and disallowed_tools are
+// therefore not enforced for kimi.
 // kimi has no per-tool allowlist flag, so comanda's tools allowlist cannot be
 // enforced by the CLI and is ignored here (agentic runs get full tool access).
 func (k *KimiCodeProvider) SendPromptAgentic(modelName string, prompt string, allowedPaths []string, tools []string, workDir string) (string, error) {

@@ -276,9 +276,13 @@ func (c *ClaudeCodeProvider) SendPromptAgenticWithOptions(modelName string, prom
 		}
 	}
 
+	if !IsValidClaudePermissionMode(opts.PermissionMode) {
+		return "", fmt.Errorf("invalid permission_mode %q (valid: %s)", opts.PermissionMode, strings.Join(ValidClaudePermissionModes, ", "))
+	}
+
 	// Build agentic args. Send the prompt on stdin, not as a positional
 	// argument, so large loop context does not exceed ARG_MAX.
-	args := c.buildArgsAgentic(modelName, allowedPaths, tools)
+	args := c.buildArgsAgentic(modelName, allowedPaths, tools, opts)
 
 	c.debugf("Executing agentic: %s %v", c.binaryPath, args)
 
@@ -351,10 +355,41 @@ func resolvePath(path string) string {
 	return path
 }
 
+// Claude Code permission modes accepted in agentic mode.
+const (
+	ClaudePermissionAuto        = "auto"
+	ClaudePermissionAcceptEdits = "acceptEdits"
+	ClaudePermissionDontAsk     = "dontAsk"
+	ClaudePermissionBypass      = "bypassPermissions"
+)
+
+// DefaultClaudePermissionMode auto-approves file edits inside the allowed
+// directories; other tools need an --allowedTools entry.
+const DefaultClaudePermissionMode = ClaudePermissionAcceptEdits
+
+// ValidClaudePermissionModes lists the permission modes usable in agentic mode.
+var ValidClaudePermissionModes = []string{
+	ClaudePermissionAuto, ClaudePermissionAcceptEdits, ClaudePermissionDontAsk, ClaudePermissionBypass,
+}
+
+// IsValidClaudePermissionMode reports whether mode is usable in agentic mode.
+// The empty string selects DefaultClaudePermissionMode.
+func IsValidClaudePermissionMode(mode string) bool {
+	if mode == "" {
+		return true
+	}
+	for _, valid := range ValidClaudePermissionModes {
+		if mode == valid {
+			return true
+		}
+	}
+	return false
+}
+
 // buildArgsAgentic constructs command line arguments for agentic mode.
 // It uses -p (print mode) with explicit tool permissions for deterministic
 // subprocess behavior; executeCommand supplies the prompt on stdin.
-func (c *ClaudeCodeProvider) buildArgsAgentic(modelName string, allowedPaths []string, tools []string) []string {
+func (c *ClaudeCodeProvider) buildArgsAgentic(modelName string, allowedPaths []string, tools []string, opts AgenticOptions) []string {
 	// Start with -p for subprocess/one-shot mode and for subprocess mode
 	// Note: --bare was removed as it breaks auth on some Claude Code versions
 	args := []string{"-p"}
@@ -386,9 +421,18 @@ func (c *ClaudeCodeProvider) buildArgsAgentic(modelName string, allowedPaths []s
 	// Permission strategy for non-interactive agentic use:
 	// In -p mode, --allowedTools is REQUIRED to pre-approve tools (otherwise Claude
 	// tries to use them and fails with "Claude requested permissions to use X").
-	// --dangerously-skip-permissions alone is not sufficient in -p mode.
+	// The permission mode decides what happens to everything else. Skipping
+	// permission checks entirely is opt-in only.
 	if len(allowedPaths) > 0 {
-		args = append(args, "--dangerously-skip-permissions")
+		mode := opts.PermissionMode
+		if mode == "" {
+			mode = DefaultClaudePermissionMode
+		}
+		if mode == ClaudePermissionBypass {
+			args = append(args, "--dangerously-skip-permissions")
+		} else {
+			args = append(args, "--permission-mode", mode)
+		}
 
 		// Always pass --allowedTools - required for -p mode to work
 		// Use specified tools or default set for agentic coding
@@ -407,6 +451,14 @@ func (c *ClaudeCodeProvider) buildArgsAgentic(modelName string, allowedPaths []s
 
 	if model := c.getModelFlag(modelName); model != "" {
 		args = append(args, "--model", model)
+	}
+
+	// --disallowedTools is variadic, so it must come last: every following
+	// argument would be read as another tool rule. The prompt goes on stdin.
+	// Deny rules apply in every permission mode, including bypassPermissions.
+	if len(opts.DisallowedTools) > 0 {
+		args = append(args, "--disallowedTools")
+		args = append(args, opts.DisallowedTools...)
 	}
 
 	return args

@@ -356,6 +356,8 @@ func (p *Processor) agenticOptions(loop *AgenticLoopConfig, step *StepConfig) mo
 	timeoutSeconds := 0
 	if loop != nil {
 		timeoutSeconds = loop.ClaudeTimeoutSeconds
+		opts.PermissionMode = loop.PermissionMode
+		opts.DisallowedTools = append(opts.DisallowedTools, loop.DisallowedTools...)
 	}
 	if step != nil && step.ClaudeTimeoutSeconds > 0 {
 		timeoutSeconds = step.ClaudeTimeoutSeconds

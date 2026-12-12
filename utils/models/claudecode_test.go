@@ -242,8 +242,8 @@ func TestClaudeCodeBuildArgsAgentic(t *testing.T) {
 			model:           "claude-code-sonnet",
 			allowedPaths:    []string{"./"},
 			tools:           nil,
-			contains:        []string{"-p", "--add-dir", "--dangerously-skip-permissions", "--allowedTools", "Read,Write,Edit,Glob,Grep,Bash", "--output-format", "json", "--model", "sonnet"},
-			notContains:     []string{"--print"},
+			contains:        []string{"-p", "--add-dir", "--permission-mode", "acceptEdits", "--allowedTools", "Read,Write,Edit,Glob,Grep,Bash", "--output-format", "json", "--model", "sonnet"},
+			notContains:     []string{"--print", "--dangerously-skip-permissions"},
 			checkAbsPaths:   true,
 			expectedPathCnt: 1,
 		},
@@ -252,8 +252,8 @@ func TestClaudeCodeBuildArgsAgentic(t *testing.T) {
 			model:           "claude-code",
 			allowedPaths:    []string{"/tmp"},
 			tools:           []string{"Read", "Bash"},
-			contains:        []string{"-p", "--add-dir", "/tmp", "--dangerously-skip-permissions", "--allowedTools", "Read,Bash", "--output-format", "json"},
-			notContains:     []string{"--print", "--model"},
+			contains:        []string{"-p", "--add-dir", "/tmp", "--permission-mode", "acceptEdits", "--allowedTools", "Read,Bash", "--output-format", "json"},
+			notContains:     []string{"--print", "--model", "--dangerously-skip-permissions"},
 			checkAbsPaths:   false, // /tmp is already absolute
 			expectedPathCnt: 1,
 		},
@@ -262,8 +262,8 @@ func TestClaudeCodeBuildArgsAgentic(t *testing.T) {
 			model:           "claude-code-opus",
 			allowedPaths:    []string{"./src", "./tests"},
 			tools:           nil,
-			contains:        []string{"-p", "--add-dir", "--dangerously-skip-permissions", "--allowedTools", "Read,Write,Edit,Glob,Grep,Bash", "--output-format", "json"},
-			notContains:     []string{"--print"},
+			contains:        []string{"-p", "--add-dir", "--permission-mode", "acceptEdits", "--allowedTools", "Read,Write,Edit,Glob,Grep,Bash", "--output-format", "json"},
+			notContains:     []string{"--print", "--dangerously-skip-permissions"},
 			checkAbsPaths:   true,
 			expectedPathCnt: 2,
 		},
@@ -273,7 +273,7 @@ func TestClaudeCodeBuildArgsAgentic(t *testing.T) {
 			allowedPaths:    []string{},
 			tools:           nil,
 			contains:        []string{"-p", "--output-format", "json"},
-			notContains:     []string{"--print", "--add-dir", "--dangerously-skip-permissions", "--allowedTools"},
+			notContains:     []string{"--print", "--add-dir", "--dangerously-skip-permissions", "--permission-mode", "--allowedTools"},
 			checkAbsPaths:   false,
 			expectedPathCnt: 0,
 		},
@@ -281,7 +281,7 @@ func TestClaudeCodeBuildArgsAgentic(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			args := provider.buildArgsAgentic(tt.model, tt.allowedPaths, tt.tools)
+			args := provider.buildArgsAgentic(tt.model, tt.allowedPaths, tt.tools, AgenticOptions{})
 
 			for _, expected := range tt.contains {
 				found := false
@@ -322,6 +322,79 @@ func TestClaudeCodeBuildArgsAgentic(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestClaudeCodeBuildArgsAgenticPermissionMode(t *testing.T) {
+	provider := NewClaudeCodeProvider()
+
+	tests := []struct {
+		name        string
+		mode        string
+		wantPair    []string
+		notContains string
+	}{
+		{"default is acceptEdits", "", []string{"--permission-mode", "acceptEdits"}, "--dangerously-skip-permissions"},
+		{"dontAsk", "dontAsk", []string{"--permission-mode", "dontAsk"}, "--dangerously-skip-permissions"},
+		{"auto", "auto", []string{"--permission-mode", "auto"}, "--dangerously-skip-permissions"},
+		{"explicit bypass", "bypassPermissions", []string{"--dangerously-skip-permissions"}, "--permission-mode"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			args := provider.buildArgsAgentic("claude-code", []string{"/tmp"}, nil, AgenticOptions{PermissionMode: tt.mode})
+			if !containsSequence(args, tt.wantPair) {
+				t.Errorf("args %v missing %v", args, tt.wantPair)
+			}
+			for _, arg := range args {
+				if arg == tt.notContains {
+					t.Errorf("args %v must not contain %q", args, tt.notContains)
+				}
+			}
+		})
+	}
+}
+
+func TestClaudeCodeBuildArgsAgenticDisallowedToolsLast(t *testing.T) {
+	provider := NewClaudeCodeProvider()
+	deny := []string{"Bash(git push:*)", "Bash(git commit:*)"}
+	args := provider.buildArgsAgentic("claude-code-sonnet", []string{"/tmp"}, nil, AgenticOptions{DisallowedTools: deny})
+
+	tail := append([]string{"--disallowedTools"}, deny...)
+	if len(args) < len(tail) {
+		t.Fatalf("args too short: %v", args)
+	}
+	got := args[len(args)-len(tail):]
+	for i := range tail {
+		if got[i] != tail[i] {
+			t.Fatalf("variadic --disallowedTools must be last; args = %v", args)
+		}
+	}
+}
+
+func TestClaudeCodeRejectsUnknownPermissionMode(t *testing.T) {
+	provider := NewClaudeCodeProvider()
+	provider.binaryPath = "/nonexistent/claude"
+	dir := t.TempDir()
+	_, err := provider.SendPromptAgenticWithOptions("claude-code", "x", []string{dir}, nil, dir, AgenticOptions{PermissionMode: "plan"})
+	if err == nil || !strings.Contains(err.Error(), "invalid permission_mode") {
+		t.Fatalf("error = %v, want invalid permission_mode", err)
+	}
+}
+
+// containsSequence reports whether want appears in args as consecutive items.
+func containsSequence(args, want []string) bool {
+	for i := 0; i+len(want) <= len(args); i++ {
+		match := true
+		for j := range want {
+			if args[i+j] != want[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return true
+		}
+	}
+	return false
 }
 
 func TestClaudeCodeExecuteCommandSendsLargePromptOnStdin(t *testing.T) {
