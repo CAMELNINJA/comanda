@@ -35,6 +35,10 @@ type LoopState struct {
 	LastCalls       []AgenticCall `json:"last_calls,omitempty"`        // Calls of the latest iteration, including a failed one
 
 	Resume *LoopResumePoint `json:"resume,omitempty"` // Where an interrupted iteration continues
+
+	BaseTree string   `json:"base_tree,omitempty"` // Work-tree snapshot (git tree id) when the loop started
+	LastTree string   `json:"last_tree,omitempty"` // Work-tree snapshot at the last patch checkpoint
+	Patches  []string `json:"patches,omitempty"`   // Patch checkpoints: diffs from base_tree, oldest first
 }
 
 // LoopStateManager handles persistence of loop states
@@ -267,6 +271,9 @@ func loopStateFromContext(ctx *LoopContext, name string, config *AgenticLoopConf
 		LastSessionID:    ctx.LastSessionID,
 		LastSessionStep:  ctx.LastSessionStep,
 		LastCalls:        ctx.IterationCalls,
+		BaseTree:         ctx.BaseTree,
+		LastTree:         ctx.LastTree,
+		Patches:          ctx.Patches,
 	}
 }
 
@@ -282,6 +289,9 @@ func stateToLoopContext(state *LoopState) *LoopContext {
 		LastSessionID:   state.LastSessionID,
 		LastSessionStep: state.LastSessionStep,
 		resume:          state.Resume,
+		BaseTree:        state.BaseTree,
+		LastTree:        state.LastTree,
+		Patches:         state.Patches,
 	}
 }
 
