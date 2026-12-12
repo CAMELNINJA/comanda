@@ -132,6 +132,9 @@ func TestLoopGateExhaustedStopsAndResumeRerunsGate(t *testing.T) {
 	if len(state.QualityGateResults) != 1 || state.QualityGateResults[0].Passed {
 		t.Fatalf("gate results = %#v", state.QualityGateResults)
 	}
+	if !strings.Contains(state.StopReason, "still failing after 2 fix attempt(s)") {
+		t.Fatalf("StopReason = %q", state.StopReason)
+	}
 
 	// The person fixes the problem; resume re-runs the gate (not implement)
 	// and continues with review.

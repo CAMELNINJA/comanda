@@ -101,6 +101,7 @@ type LoopContext struct {
 	callMark      int              // Processor call-log position already collected into this context
 	resume        *LoopResumePoint // Where to continue the next iteration (from saved state)
 	interruptedAt *LoopResumePoint // Where the current iteration stopped
+	stopReason    string           // Why the loop finished (exit reason or max iterations)
 }
 
 // LoopResumePoint marks where an interrupted iteration continues.
@@ -113,12 +114,13 @@ type LoopResumePoint struct {
 
 // LoopIteration represents a single iteration's state
 type LoopIteration struct {
-	Index     int           // Iteration index
-	Output    string        // Output from this iteration
-	Timestamp time.Time     // When this iteration completed
-	Calls     []AgenticCall `json:"calls,omitempty"`    // Agentic calls made in this iteration
-	CostUSD   float64       `json:"cost_usd,omitempty"` // Cost of this iteration's agentic calls
-	Gaps      []ReviewGap   `json:"gaps,omitempty"`     // Reviewer gaps (exit_condition: gaps)
+	Index     int                 // Iteration index
+	Output    string              // Output from this iteration
+	Timestamp time.Time           // When this iteration completed
+	Calls     []AgenticCall       `json:"calls,omitempty"`    // Agentic calls made in this iteration
+	CostUSD   float64             `json:"cost_usd,omitempty"` // Cost of this iteration's agentic calls
+	Gaps      []ReviewGap         `json:"gaps,omitempty"`     // Reviewer gaps (exit_condition: gaps)
+	Gates     []QualityGateResult `json:"gates,omitempty"`    // Quality gate results of this iteration
 }
 
 // ChunkConfig represents the configuration for chunking a large file

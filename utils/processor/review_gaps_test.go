@@ -122,6 +122,12 @@ func TestFactoryLoopOrder(t *testing.T) {
 	if state.Status != "completed" || state.Iteration != 2 {
 		t.Fatalf("status %q iteration %d; want completed after 2", state.Status, state.Iteration)
 	}
+	if state.StopReason != "Reviewer reported no gaps" {
+		t.Errorf("StopReason = %q", state.StopReason)
+	}
+	if g := state.History[0].Gates; len(g) != 1 || !g[0].Passed || g[0].Details["fix_attempts"] != float64(1) {
+		t.Errorf("iteration 1 gates = %#v, want passed after 1 fix", g)
+	}
 	if len(state.History[0].Gaps) != 1 || len(state.History[1].Gaps) != 0 {
 		t.Fatalf("gaps per iteration: %+v / %+v", state.History[0].Gaps, state.History[1].Gaps)
 	}

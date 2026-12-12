@@ -36,6 +36,8 @@ type LoopState struct {
 
 	Resume *LoopResumePoint `json:"resume,omitempty"` // Where an interrupted iteration continues
 
+	StopReason string `json:"stop_reason,omitempty"` // Why the loop stopped: the error, or the exit reason
+
 	BaseTree string   `json:"base_tree,omitempty"` // Work-tree snapshot (git tree id) when the loop started
 	LastTree string   `json:"last_tree,omitempty"` // Work-tree snapshot at the last patch checkpoint
 	Patches  []string `json:"patches,omitempty"`   // Patch checkpoints: diffs from base_tree, oldest first

@@ -281,16 +281,32 @@ overridden with --model.`,
   comanda improve workflow.yaml "change the model to openai/gpt-4o"
 
   # Add a step
-  comanda improve workflow.yaml "add a step that checks POLICY.md before the analysis step"`,
+  comanda improve workflow.yaml "add a step that checks POLICY.md before the analysis step"
+
+  # Learn from a loop run; shows a diff and asks before changing the file
+  comanda improve workflow.yaml --from-run my-loop`,
 	Args: func(cmd *cobra.Command, args []string) error {
+		if improveFromRun != "" && (len(args) == 1 || len(args) == 2) {
+			return nil
+		}
 		if len(args) != 2 {
-			return fmt.Errorf("requires two arguments: <file.yaml> and \"<feedback>\"")
+			return fmt.Errorf("requires two arguments: <file.yaml> and \"<feedback>\" (the feedback is optional with --from-run)")
 		}
 		return nil
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		inputFilename := args[0]
-		userFeedback := args[1]
+		userFeedback := ""
+		if len(args) > 1 {
+			userFeedback = args[1]
+		}
+		if improveFromRun != "" {
+			state, err := loadLoopState(improveFromRun)
+			if err != nil {
+				return err
+			}
+			userFeedback = buildRunFeedback(state, userFeedback)
+		}
 
 		// Read the existing workflow file
 		existingContent, err := os.ReadFile(inputFilename)
@@ -402,6 +418,11 @@ overridden with --model.`,
 		}
 
 		yamlContent = expandPathsInYAML(yamlContent)
+
+		if improveFromRun != "" {
+			// Proposal, diff and explicit confirmation before anything changes
+			return proposeWorkflowChange(inputFilename, string(existingContent), yamlContent, os.Stdin, os.Stdout)
+		}
 
 		// Ask user whether to overwrite or save as new file
 		outputFilename := inputFilename
@@ -666,6 +687,7 @@ func init() {
 	rootCmd.PersistentFlags().BoolVar(&debug, "debug", false, "enable debug logging")
 	generateCmd.Flags().StringVarP(&generateModelName, "model", "m", "", "Model to use for workflow generation (optional, uses default if not set)")
 	improveCmd.Flags().StringVarP(&improveModelName, "model", "m", "", "Model to use for workflow improvement (optional, uses default if not set)")
+	improveCmd.Flags().StringVar(&improveFromRun, "from-run", "", "Improve the workflow from a loop run: its status, stop reason and recent iterations (loop name as in `comanda loop status`)")
 	rootCmd.AddCommand(generateCmd)
 	rootCmd.AddCommand(improveCmd)
 	rootCmd.AddCommand(versionCmd) // Add the version command
