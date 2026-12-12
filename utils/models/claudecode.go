@@ -499,6 +499,10 @@ func (c *ClaudeCodeProvider) buildArgsAgentic(modelName string, allowedPaths []s
 		args = append(args, "--max-budget-usd", formatBudgetUSD(opts.MaxBudgetUSD))
 	}
 
+	if opts.JSONSchema != "" {
+		args = append(args, "--json-schema", opts.JSONSchema)
+	}
+
 	// --disallowedTools is variadic, so it must come last: every following
 	// argument would be read as another tool rule. The prompt goes on stdin.
 	// Deny rules apply in every permission mode, including bypassPermissions.

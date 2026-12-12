@@ -111,6 +111,7 @@ type LoopIteration struct {
 	Timestamp time.Time     // When this iteration completed
 	Calls     []AgenticCall `json:"calls,omitempty"`    // Agentic calls made in this iteration
 	CostUSD   float64       `json:"cost_usd,omitempty"` // Cost of this iteration's agentic calls
+	Gaps      []ReviewGap   `json:"gaps,omitempty"`     // Reviewer gaps (exit_condition: gaps)
 }
 
 // ChunkConfig represents the configuration for chunking a large file
@@ -234,6 +235,10 @@ type StepConfig struct {
 
 	// Agentic provider settings (apply to steps inside an agentic loop)
 	ClaudeTimeoutSeconds int `yaml:"claude_timeout_seconds,omitempty"` // Per-call Claude Code timeout; overrides the loop value
+
+	// jsonSchema is set at run time on the reviewing step of a loop with
+	// exit_condition: gaps. Unexported, so YAML cannot set it.
+	jsonSchema string
 
 	// Worktree fields
 	Worktree     string `yaml:"worktree,omitempty"`      // Run step in a specific worktree by name

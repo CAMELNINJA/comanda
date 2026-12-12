@@ -438,6 +438,7 @@ agentic-loop:
 - ` + "`exit_condition`" + `: (string) How to detect completion:
   - ` + "`llm_decides`" + `: Exits when output ends with "DONE", "COMPLETE", or "FINISHED" (case-insensitive). Works when these words appear at the very end of the output, at the end of any line, or as the entire output.
   - ` + "`pattern_match`" + `: Exits when output matches ` + "`exit_pattern`" + ` regex
+  - ` + "`gaps`" + `: The loop's last step is a reviewer. It answers in a JSON schema with a ` + "`gaps`" + ` list (file, line, problem, fix); comanda adds the instruction to its prompt. An empty list ends the loop; otherwise the gaps (as JSON) are the next iteration's input. Use it for implement → check → review cycles, typically with ` + "`quality_gates_after`" + ` pointing at the implementing step.
 - ` + "`exit_pattern`" + `: (string) Regex pattern for ` + "`pattern_match`" + ` condition.
 - ` + "`context_window`" + `: (int, default: 5) Number of past iterations to include in context.
 
@@ -1887,6 +1888,7 @@ agentic-loop:
 - ` + "`exit_condition`" + `: (string) How to detect completion:
   - ` + "`llm_decides`" + `: Exits when output ends with "DONE", "COMPLETE", or "FINISHED" (case-insensitive). Works when these words appear at the very end of the output, at the end of any line, or as the entire output.
   - ` + "`pattern_match`" + `: Exits when output matches ` + "`exit_pattern`" + ` regex
+  - ` + "`gaps`" + `: The loop's last step is a reviewer. It answers in a JSON schema with a ` + "`gaps`" + ` list (file, line, problem, fix); comanda adds the instruction to its prompt. An empty list ends the loop; otherwise the gaps (as JSON) are the next iteration's input. Use it for implement → check → review cycles, typically with ` + "`quality_gates_after`" + ` pointing at the implementing step.
 - ` + "`exit_pattern`" + `: (string) Regex pattern for ` + "`pattern_match`" + ` condition.
 - ` + "`context_window`" + `: (int, default: 5) Number of past iterations to include in context.
 

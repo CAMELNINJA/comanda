@@ -668,3 +668,15 @@ func TestClaudeCodeBuildArgsAgenticMaxBudget(t *testing.T) {
 		}
 	}
 }
+
+func TestClaudeCodeBuildArgsAgenticJSONSchema(t *testing.T) {
+	provider := NewClaudeCodeProvider()
+	schema := `{"type":"object"}`
+	args := provider.buildArgsAgentic("claude-code", []string{"/tmp"}, nil, AgenticOptions{JSONSchema: schema, DisallowedTools: []string{"Edit"}})
+	if !containsSequence(args, []string{"--json-schema", schema}) {
+		t.Fatalf("args %v missing --json-schema", args)
+	}
+	if args[len(args)-2] != "--disallowedTools" {
+		t.Fatalf("--disallowedTools must stay last: %v", args)
+	}
+}

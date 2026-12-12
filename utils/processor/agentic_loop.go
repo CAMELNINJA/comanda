@@ -268,6 +268,33 @@ func (p *Processor) processAgenticLoopWithFile(loopName string, config *AgenticL
 		loopCtx.PreviousOutput = output
 		finalOutput = output
 
+		// exit_condition: gaps — the reviewer's verdict decides; open gaps
+		// are the next iteration's input
+		exitInput := output
+		if config.ExitCondition == ExitConditionGaps {
+			reviewer := loopStepKey(config.Steps[len(config.Steps)-1], len(config.Steps)-1)
+			exitInput = reviewerVerdict(loopCtx, reviewer, output)
+			gaps, gapsErr := parseReviewGaps(exitInput)
+			if gapsErr != nil {
+				finalErr = fmt.Errorf("agentic loop '%s' iteration %d: step '%s': %w", loopName, loopCtx.Iteration, reviewer, gapsErr)
+				if config.Stateful {
+					state := p.loopState(loopCtx, config, workflowFile)
+					state.Status = LoopStatusFailed
+					if saveErr := stateManager.SaveState(state); saveErr != nil {
+						p.debugf("Warning: Failed to save failed state: %v", saveErr)
+					}
+				}
+				return finalOutput, finalErr
+			}
+			loopCtx.History[len(loopCtx.History)-1].Gaps = gaps
+			if len(gaps) > 0 {
+				loopCtx.PreviousOutput = formatGapsInput(gaps)
+				if p.streamLog != nil {
+					p.streamLog.Log("🔎 Reviewer found %d gap(s); next iteration fixes them", len(gaps))
+				}
+			}
+		}
+
 		if len(loopCtx.GateResults) > 0 {
 			// Log gate results
 			for _, result := range loopCtx.GateResults {
@@ -304,7 +331,7 @@ func (p *Processor) processAgenticLoopWithFile(loopName string, config *AgenticL
 		}
 
 		// Check exit condition
-		shouldExit, reason := p.checkExitCondition(config, output)
+		shouldExit, reason := p.checkExitCondition(config, exitInput)
 		if shouldExit {
 			p.debugf("Agentic loop '%s' exiting: %s", loopName, reason)
 			// Stream log exit
@@ -468,6 +495,11 @@ func (p *Processor) executeLoopSteps(loopCtx *LoopContext, loopConfig *AgenticLo
 		stepToExecute := step
 		if currentAction, ok := loopCtx.CurrentActions[stepKey]; ok && currentAction != "" {
 			stepToExecute.Config.Action = currentAction
+		}
+		if loopConfig.ExitCondition == ExitConditionGaps && i == len(steps)-1 {
+			// The last step reviews the iteration and answers in the gaps schema
+			stepToExecute.Config.Action = withGapsInstruction(stepToExecute.Config.Action)
+			stepToExecute.Config.jsonSchema = gapsSchema
 		}
 
 		// Log step start
@@ -811,6 +843,13 @@ func (p *Processor) checkExitCondition(config *AgenticLoopConfig, output string)
 		}
 
 		return false, ""
+
+	case ExitConditionGaps:
+		gaps, err := parseReviewGaps(output)
+		if err != nil || len(gaps) > 0 {
+			return false, ""
+		}
+		return true, "Reviewer reported no gaps"
 
 	case "pattern_match":
 		if config.ExitPattern == "" {

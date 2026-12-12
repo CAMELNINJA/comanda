@@ -89,6 +89,9 @@ type AgenticOptions struct {
 	DisallowedTools []string
 	// MaxBudgetUSD caps what this call may spend. Zero means no cap.
 	MaxBudgetUSD float64
+	// JSONSchema, when set, asks for a final answer that validates against
+	// this JSON Schema; it is returned in AgenticResult.StructuredOutput.
+	JSONSchema string
 }
 
 // AgenticResult is the outcome of one agentic call, with the metadata the
